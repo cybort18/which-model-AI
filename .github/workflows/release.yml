@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build-windows-release:
+    name: Build & Publish Windows x86_64 Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify unit tests before release build
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = '-D warnings'
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release binary (x86_64-pc-windows-msvc)
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = '-D warnings'
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package release asset, assert < 8 MB, and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $src = 'target\x86_64-pc-windows-msvc\release\which-model-ai.exe'
+          $dst = 'dist\which-model-ai-windows-x86_64.exe'
+          Copy-Item -LiteralPath $src -Destination $dst -Force
+
+          $sizeBytes = (Get-Item -LiteralPath $dst).Length
+          Write-Host "Built $dst ($sizeBytes bytes)"
+          if ($sizeBytes -ge 8000000) {
+            throw "Release binary exceeds 8 MB limit: $sizeBytes bytes"
+          }
+
+          $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "$hash  which-model-ai-windows-x86_64.exe`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\SHA256SUMS.txt'), $line, (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content -LiteralPath dist\SHA256SUMS.txt
+
+      - name: Smoke-test ephemeral scripts/run.ps1 against staged release
+        shell: pwsh
+        run: |
+          .\scripts\run.ps1 -LocalBinary dist\which-model-ai-windows-x86_64.exe -LocalChecksums dist\SHA256SUMS.txt -Args "--version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/which-model-ai-windows-x86_64.exe
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: which-model-ai-windows-x86_64
+          path: |
+            dist/which-model-ai-windows-x86_64.exe
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/which-model-ai-windows-x86_64.exe
+            dist/SHA256SUMS.txt

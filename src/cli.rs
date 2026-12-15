@@ -1,0 +1,341 @@
+//! Zero-dependency CLI argument parser built on [`lexopt`].
+//!
+//! Exit code conventions:
+//! - `0`: success, `--help`, or `--version`
+//! - `1`: runtime hardware probe / benchmark / serialization error
+//! - `2`: invalid flag, missing argument, out-of-range value, or mutually exclusive flags
+
+use crate::engine::quant::QuantFormat;
+use crate::platform::BenchMode;
+use lexopt::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
+use std::fmt;
+use std::str::FromStr;
+
+/// Minimum supported `--context` length in tokens (`256`).
+pub const MIN_CONTEXT_TOKENS: u32 = 256;
+/// Maximum supported `--context` length in tokens (`1,048,576`).
+pub const MAX_CONTEXT_TOKENS: u32 = 1_048_576;
+/// Default target context window (`4096` tokens, matching LPR v1.0 baseline).
+pub const DEFAULT_CONTEXT_TOKENS: u32 = 4_096;
+
+/// Target execution device selection parsed from `--device`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceSelection {
+    /// Automatically benchmark the preferred hardware GPU (if any) alongside CPU.
+    #[default]
+    Auto,
+    /// Skip GPU benchmarking and evaluate CPU-only execution.
+    CpuOnly,
+    /// Benchmark a specific detected hardware GPU by 0-based index.
+    GpuIndex(usize),
+}
+
+impl DeviceSelection {
+    /// Concise string representation for JSON options and diagnostics.
+    #[must_use]
+    pub fn display_label(self) -> String {
+        match self {
+            Self::Auto => "auto".to_owned(),
+            Self::CpuOnly => "cpu".to_owned(),
+            Self::GpuIndex(idx) => idx.to_string(),
+        }
+    }
+}
+
+/// Validated runtime options parsed from CLI arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliOptions {
+    pub json: bool,
+    pub context_tokens: u32,
+    pub quant: QuantFormat,
+    pub mode: BenchMode,
+    pub explain: bool,
+    pub device: DeviceSelection,
+    pub no_color: bool,
+}
+
+impl Default for CliOptions {
+    fn default() -> Self {
+        Self {
+            json: false,
+            context_tokens: DEFAULT_CONTEXT_TOKENS,
+            quant: QuantFormat::Q4_K_M,
+            mode: BenchMode::Standard,
+            explain: false,
+            device: DeviceSelection::Auto,
+            no_color: false,
+        }
+    }
+}
+
+/// Top-level CLI action returned by [`parse_args`] and [`parse_args_from`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliAction {
+    Run(CliOptions),
+    Help,
+    Version,
+}
+
+/// Usage / argument validation error mapped to exit code `2`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliError {
+    pub message: String,
+}
+
+impl CliError {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CliError {}
+
+/// Parses CLI arguments from the current process environment (`std::env::args_os()`).
+pub fn parse_args() -> Result<CliAction, CliError> {
+    parse_with_parser(lexopt::Parser::from_env())
+}
+
+/// Parses CLI arguments from an explicit iterator (excluding program name `argv[0]`).
+pub fn parse_args_from<I, S>(args: I) -> Result<CliAction, CliError>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    let iter = std::iter::once(OsString::from("which-model-ai"))
+        .chain(args.into_iter().map(Into::into));
+    parse_with_parser(lexopt::Parser::from_iter(iter))
+}
+
+fn parse_with_parser(mut parser: lexopt::Parser) -> Result<CliAction, CliError> {
+    let mut opts = CliOptions::default();
+    let mut selected_mode: Option<BenchMode> = None;
+
+    while let Some(arg) = parser.next().map_err(|e| CliError::new(e.to_string()))? {
+        match arg {
+            Short('h') | Long("help") => return Ok(CliAction::Help),
+            Short('V') | Long("version") => return Ok(CliAction::Version),
+            Long("json") => opts.json = true,
+            Long("explain") => opts.explain = true,
+            Long("no-color") => opts.no_color = true,
+            Long("quick") => {
+                set_exclusive_mode(&mut selected_mode, BenchMode::Quick)?;
+                opts.mode = BenchMode::Quick;
+            }
+            Long("standard") => {
+                set_exclusive_mode(&mut selected_mode, BenchMode::Standard)?;
+                opts.mode = BenchMode::Standard;
+            }
+            Long("soak") => {
+                set_exclusive_mode(&mut selected_mode, BenchMode::Soak)?;
+                opts.mode = BenchMode::Soak;
+            }
+            Long("context") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                let tokens = raw.parse::<u32>().map_err(|_| {
+                    CliError::new(format!(
+                        "invalid --context value `{raw}`: expected an integer between {MIN_CONTEXT_TOKENS} and {MAX_CONTEXT_TOKENS}"
+                    ))
+                })?;
+                if !(MIN_CONTEXT_TOKENS..=MAX_CONTEXT_TOKENS).contains(&tokens) {
+                    return Err(CliError::new(format!(
+                        "--context value {tokens} out of range (expected {MIN_CONTEXT_TOKENS}..={MAX_CONTEXT_TOKENS})"
+                    )));
+                }
+                opts.context_tokens = tokens;
+            }
+            Long("quant") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                opts.quant = QuantFormat::from_str(&raw).map_err(|_| {
+                    CliError::new(format!(
+                        "invalid --quant value `{raw}`: expected one of F16, Q8_0, Q6_K, Q4_K_M, Q3_K_M"
+                    ))
+                })?;
+            }
+            Long("device") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                opts.device = parse_device_value(&raw)?;
+            }
+            other => {
+                return Err(CliError::new(other.unexpected().to_string()));
+            }
+        }
+    }
+
+    Ok(CliAction::Run(opts))
+}
+
+fn set_exclusive_mode(slot: &mut Option<BenchMode>, next: BenchMode) -> Result<(), CliError> {
+    if let Some(prev) = *slot
+        && prev != next
+    {
+        return Err(CliError::new(format!(
+            "conflicting benchmark modes: cannot combine --{} and --{}",
+            mode_flag_name(prev),
+            mode_flag_name(next),
+        )));
+    }
+    *slot = Some(next);
+    Ok(())
+}
+
+const fn mode_flag_name(mode: BenchMode) -> &'static str {
+    match mode {
+        BenchMode::Quick => "quick",
+        BenchMode::Standard => "standard",
+        BenchMode::Soak => "soak",
+    }
+}
+
+fn parse_device_value(val: &str) -> Result<DeviceSelection, CliError> {
+    if val.eq_ignore_ascii_case("auto") {
+        Ok(DeviceSelection::Auto)
+    } else if val.eq_ignore_ascii_case("cpu") {
+        Ok(DeviceSelection::CpuOnly)
+    } else {
+        val.parse::<usize>()
+            .map(DeviceSelection::GpuIndex)
+            .map_err(|_| {
+                CliError::new(format!(
+                    "invalid --device value `{val}`: expected `auto`, `cpu`, or a 0-based GPU index"
+                ))
+            })
+    }
+}
+
+/// Concise plain-English `--help` text (zero emojis, zero fluff).
+#[must_use]
+pub fn help_text() -> String {
+    format!(
+        "\
+which-model-ai v{} - Hardware-grounded local LLM estimator and LPR v1.0 benchmark
+
+USAGE:
+    which-model-ai [OPTIONS]
+
+OPTIONS:
+    --context <TOKENS>   Target context window in tokens (default: 4096, range: 256..=1048576)
+    --quant <FORMAT>     Quantization format: F16, Q8_0, Q6_K, Q4_K_M, Q3_K_M (default: Q4_K_M)
+    --quick              Fast screening benchmark (~2 s sustained CPU, ~0.8 s GPU)
+    --soak               Extended thermal soak benchmark (~45 s CPU, ~15 s GPU)
+    --device <TARGET>    Target device: auto, cpu, or 0-based GPU index (default: auto)
+    --explain            Show all 26 verified models, Roofline formulas, and calibration math
+    --json               Emit machine-readable v1.0 JSON report to stdout
+    --no-color           Disable ANSI terminal colors (also honors NO_COLOR env var)
+    -h, --help           Print help and exit
+    -V, --version        Print version and exit
+",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Concise `--version` text.
+#[must_use]
+pub fn version_text() -> String {
+    format!("which-model-ai {}", env!("CARGO_PKG_VERSION"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_defaults_and_valid_flags_parse_cleanly() {
+        assert_eq!(
+            parse_args_from::<[&str; 0], &str>([]).unwrap(),
+            CliAction::Run(CliOptions::default())
+        );
+
+        let parsed = parse_args_from([
+            "--quick",
+            "--quant",
+            "q8_0",
+            "--context",
+            "8192",
+            "--device",
+            "cpu",
+            "--explain",
+            "--no-color",
+            "--json",
+        ])
+        .unwrap();
+
+        assert_eq!(
+            parsed,
+            CliAction::Run(CliOptions {
+                json: true,
+                context_tokens: 8192,
+                quant: QuantFormat::Q8_0,
+                mode: BenchMode::Quick,
+                explain: true,
+                device: DeviceSelection::CpuOnly,
+                no_color: true,
+            })
+        );
+
+        assert_eq!(
+            parse_args_from(["--device=0", "--soak"]).unwrap(),
+            CliAction::Run(CliOptions {
+                mode: BenchMode::Soak,
+                device: DeviceSelection::GpuIndex(0),
+                ..CliOptions::default()
+            })
+        );
+
+        assert_eq!(parse_args_from(["-h"]).unwrap(), CliAction::Help);
+        assert_eq!(parse_args_from(["--help"]).unwrap(), CliAction::Help);
+        assert_eq!(parse_args_from(["-V"]).unwrap(), CliAction::Version);
+        assert_eq!(parse_args_from(["--version"]).unwrap(), CliAction::Version);
+    }
+
+    #[test]
+    fn cli_rejects_conflicts_out_of_range_and_unknown_flags_without_panic() {
+        // Mutually exclusive benchmark modes
+        assert!(parse_args_from(["--quick", "--soak"]).is_err());
+        assert!(parse_args_from(["--soak", "--quick"]).is_err());
+
+        // Context bounds (256..=1_048_576)
+        assert!(parse_args_from(["--context", "128"]).is_err());
+        assert!(parse_args_from(["--context", "2097152"]).is_err());
+        assert!(parse_args_from(["--context", "notanumber"]).is_err());
+        assert!(parse_args_from(["--context"]).is_err());
+        assert!(parse_args_from(["--context", "256"]).is_ok());
+        assert!(parse_args_from(["--context", "1048576"]).is_ok());
+
+        // Quantization validation (case-insensitive valid, invalid rejected)
+        for q in ["f16", "Q8_0", "q6_k", "q4_k_m", "Q3_K_M"] {
+            assert!(parse_args_from(["--quant", q]).is_ok(), "quant {q}");
+        }
+        assert!(parse_args_from(["--quant", "Q2_K_BOGUS"]).is_err());
+
+        // Device validation
+        assert!(parse_args_from(["--device", "gpu0"]).is_err());
+        assert!(parse_args_from(["--device", "-1"]).is_err());
+
+        // Unknown flags / stray positional args
+        assert!(parse_args_from(["--unknown-flag"]).is_err());
+        assert!(parse_args_from(["stray-arg"]).is_err());
+    }
+}
