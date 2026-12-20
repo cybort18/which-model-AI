@@ -1,0 +1,90 @@
+name: Hardware Calibration Report
+description: Submit paired which-model-ai and llama-bench measurements to improve accuracy.
+title: "[Calibration]: "
+labels: ["calibration"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real paired benchmarks across discrete GPUs, modern iGPUs, and desktop CPUs help calibrate
+        `eta_bw`, `eta_comp_cpu_int8`, and `k_comp_vs_fp32`.
+
+        **Pure-CPU warning (`ggml-org/llama.cpp#32368`):** When running `llama-bench` with `-ngl 0`
+        on a GPU-enabled build, always pass `-nopo 1 -dev none` so prompt prefill (`pp512`/`pp1024`)
+        is not silently offloaded to the GPU.
+
+  - type: input
+    id: hardware_headline
+    attributes:
+      label: Hardware Headline
+      description: Short description of the tested CPU or GPU.
+      placeholder: "RTX 4060 8GB (PCIe 4.0 x8) + Ryzen 5 5600X (32 GB DDR4-3200 2ch)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Primary Backend Tested
+      options:
+        - "Discrete GPU (CUDA)"
+        - "Discrete GPU (Vulkan)"
+        - "Discrete GPU (ROCm)"
+        - "Integrated / UMA GPU"
+        - "Pure CPU (-ngl 0 -nopo 1 -dev none)"
+        - "Hybrid (-ngl K)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Driver, and llama.cpp Build
+      placeholder: "Windows 11 26100 | NVIDIA 566.xx | llama-bench bXXXX"
+    validations:
+      required: true
+
+  - type: input
+    id: model_tested
+    attributes:
+      label: Model File and Quantization
+      placeholder: "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf (context 4096)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: which_json
+    attributes:
+      label: which-model-ai --standard --json Output
+      description: Paste JSON output from `which-model-ai.exe --standard --json`.
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: llama_bench_json
+    attributes:
+      label: llama-bench -o json Output
+      description: Paste JSON output from `llama-bench` on the same machine and model.
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: calibrate_summary
+    attributes:
+      label: tools/calibrate/calibrate.py Output (Optional)
+      description: Paste output if you ran `python tools/calibrate/calibrate.py`.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Measurement Checks
+      options:
+        - label: If benchmarking pure CPU (`-ngl 0`), I passed `-nopo 1 -dev none` to `llama-bench`.
+          required: true
+        - label: Both tools were run with minimal background load (no heavy GPU/CPU tasks running).
+          required: true

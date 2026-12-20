@@ -131,6 +131,13 @@ Your headline rating (`LPR-X.XB`) is the largest dense model (in billions of par
 - **100% Userspace:** Runs without Administrator privileges, UAC prompts, kernel drivers, or registry modifications.
 - **Zero External DLLs:** GPU micro-benchmarks use DirectX 12 with Windows' inbox FXC shader compiler (`d3dcompiler_47.dll`) and strictly keep every GPU submission chunk under 50 ms (40x below Windows WDDM's 2-second TDR reset timeout).
 - **Cryptographic Verification:** `scripts/run.ps1` downloads `SHA256SUMS.txt` alongside the release binary, prints both expected and computed SHA-256 digests, and refuses execution on any mismatch.
+- **Build Provenance Attestations:** Every tagged release binary is attested by GitHub Actions. Verify independently with the GitHub CLI:
+  ```powershell
+  gh attestation verify which-model-ai-windows-x86_64.exe `
+    --repo cybort18/which-model-AI `
+    --signer-workflow cybort18/which-model-AI/.github/workflows/release.yml
+  ```
+- **Windows PE Metadata:** Release executables embed standard Windows `VERSIONINFO` metadata via `build.rs` (no UPX packing). Binaries are currently unsigned; see [SECURITY.md](SECURITY.md) for Defender false-positive transparency and vulnerability reporting.
 - **Guaranteed Cleanup:** Temporary staging files are deleted inside a `try/finally` retry block on normal exit, error, or `Ctrl+C`.
 - **Open Source:** Licensed under [Apache-2.0](LICENSE).
 
@@ -146,6 +153,9 @@ Your headline rating (`LPR-X.XB`) is the largest dense model (in billions of par
 ## Documentation & Tooling
 
 - [METHODOLOGY.md](METHODOLOGY.md): Formal LPR v1.0 equations, verified GGUF bitrates, empirical calibration tables, and bibliography.
+- [SECURITY.md](SECURITY.md): Vulnerability reporting, `irm | iex` verification, build provenance attestations, and unsigned binary disclosure.
+- [CONTRIBUTING.md](CONTRIBUTING.md): Development setup, CI checks, model registry guidelines, and calibration data submission.
+- [CHANGELOG.md](CHANGELOG.md): Release history and notable changes.
 - [tools/calibrate/README.md](tools/calibrate/README.md): Calibration harness for validating `which-model-ai --json` predictions against `llama-bench -o json`.
 - `scripts/sync_models.py`: Stdlib-only Hugging Face metadata validator/sync tool for `data/models.json`.
 - [LICENSE](LICENSE): Apache License 2.0.

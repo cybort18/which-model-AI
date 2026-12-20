@@ -55,6 +55,12 @@ jobs:
             throw "Release binary exceeds 8 MB limit: $sizeBytes bytes"
           }
 
+          $vi = (Get-Item -LiteralPath $dst).VersionInfo
+          Write-Host "PE VersionInfo: ProductName=$($vi.ProductName) FileVersion=$($vi.FileVersion) ProductVersion=$($vi.ProductVersion) OriginalFilename=$($vi.OriginalFilename)"
+          if ([string]::IsNullOrWhiteSpace($vi.ProductName) -or [string]::IsNullOrWhiteSpace($vi.FileVersion) -or [string]::IsNullOrWhiteSpace($vi.OriginalFilename)) {
+            throw "Release binary is missing required Windows PE VERSIONINFO metadata."
+          }
+
           $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant()
           $line = "$hash  which-model-ai-windows-x86_64.exe`n"
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\SHA256SUMS.txt'), $line, (New-Object System.Text.UTF8Encoding($false)))

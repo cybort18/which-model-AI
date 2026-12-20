@@ -1,0 +1,48 @@
+name: Model Request
+description: Propose adding or updating an open-weight model in data/models.json.
+title: "[Model]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every entry in `data/models.json` is verified directly against its Hugging Face
+        `config.json` and official model card or technical report.
+
+  - type: input
+    id: repo_id
+    attributes:
+      label: Hugging Face Repository ID
+      placeholder: "Qwen/Qwen3-0.6B"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Architecture / Attention Type
+      options:
+        - "Dense (Standard GQA/MQA/MHA)"
+        - "Sparse MoE (Standard GQA)"
+        - "Interleaved Sliding-Window Attention (ISWA)"
+        - "Multi-head Latent Attention (MLA)"
+        - "Other / Unsure"
+    validations:
+      required: true
+
+  - type: input
+    id: source_url
+    attributes:
+      label: Primary Source URL
+      description: Link to Hugging Face `config.json` (or ungated mirror if gated) and/or technical report.
+      placeholder: "https://huggingface.co/Qwen/Qwen3-0.6B/raw/main/config.json"
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Why should this model be included?
+      description: Note active parameter count (for MoE), text-only parameter count (for multimodal checkpoints), or explicit `head_dim` if applicable.
+    validations:
+      required: true
