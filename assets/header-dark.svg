@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 180" width="880" height="180" role="img" aria-label="which-model-ai — Hardware-grounded local LLM Roofline estimator">
+  <title>which-model-ai</title>
+  <desc>Minimal Roofline logo mark and wordmark for which-model-ai (dark theme)</desc>
+
+  <!-- Subtle left-aligned Roofline geometric mark -->
+  <g transform="translate(56, 36)">
+    <!-- Soft rounded technical frame -->
+    <rect x="0" y="0" width="108" height="108" rx="18" fill="#161B22" stroke="#30363D" stroke-width="1.5"/>
+
+    <!-- Subtle internal grid lines -->
+    <line x1="20" y1="36" x2="88" y2="36" stroke="#21262D" stroke-width="1"/>
+    <line x1="20" y1="58" x2="88" y2="58" stroke="#21262D" stroke-width="1"/>
+    <line x1="54" y1="22" x2="54" y2="86" stroke="#21262D" stroke-width="1"/>
+
+    <!-- L-shaped Roofline axes -->
+    <polyline points="20,22 20,86 88,86" fill="none" stroke="#6E7681" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Subtle shaded area under the Roofline ceiling -->
+    <polygon points="21,85 21,81 54,36 87,36 87,85" fill="#22D3EE" fill-opacity="0.09"/>
+
+    <!-- Vertical dashed ridge-point guide -->
+    <line x1="54" y1="36" x2="54" y2="86" stroke="#22D3EE" stroke-width="1.25" stroke-dasharray="3 3" stroke-opacity="0.65"/>
+
+    <!-- Roofline kink: memory bandwidth slope -> compute ceiling -->
+    <polyline points="21,81 54,36 87,36" fill="none" stroke="#22D3EE" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Ridge point node -->
+    <circle cx="54" cy="36" r="5.5" fill="#0D1117" stroke="#3FB950" stroke-width="2.75"/>
+  </g>
+
+  <!-- Wordmark and technical subtitle -->
+  <text x="192" y="88" fill="#F0F6FC" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.2">which-model-ai</text>
+
+  <text x="194" y="122" fill="#8B949E" font-family="'Cascadia Mono', 'Consolas', 'SFMono-Regular', ui-monospace, monospace" font-size="16" font-weight="400" letter-spacing="0.2">Live Roofline LLM estimator  ·  Windows 10/11 x86_64  ·  Zero bloat</text>
+
+  <!-- Subtle bottom rule -->
+  <line x1="56" y1="164" x2="824" y2="164" stroke="#30363D" stroke-width="1"/>
+</svg>

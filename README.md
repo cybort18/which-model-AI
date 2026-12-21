@@ -1,14 +1,94 @@
-# which-model-ai
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/header-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/header-light.svg" />
+    <img alt="which-model-ai — Live Roofline LLM estimator for Windows x86_64" src="assets/header-light.svg" width="880" />
+  </picture>
+</p>
 
-`which-model-ai` is a zero-bloat, single-binary CLI that actively benchmarks your actual CPU, RAM, and GPU on Windows to tell you which local LLMs will run well on your machine and why. Instead of guessing from marketing spec sheets, it runs cache-bypassing STREAM memory bandwidth and SIMD/DX12 compute probes and feeds them into a Roofline model covering 26 verified open-weight models (1.2B to 70.6B).
+<p align="center">
+  <strong>Windows 10/11 <code>x86_64</code> only (Phase 1)</strong> · Early preview (<code>v0.1.x</code>) actively collecting multi-GPU calibration data.
+</p>
+
+<p align="center">
+  <a href="https://github.com/cybort18/which-model-AI/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/cybort18/which-model-AI/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cybort18/which-model-AI?style=flat-square&color=0e7490" /></a>
+  <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" /></a>
+  <a href="#platform-roadmap"><img alt="Platform Windows 10/11 x86_64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x86__64-0078D4?style=flat-square" /></a>
+  <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Binary size ~3.1 MiB" src="https://img.shields.io/badge/binary-~3.1%20MiB-2ea44f?style=flat-square" /></a>
+</p>
+
+`which-model-ai` is a zero-bloat, single-binary Rust CLI that actively benchmarks your CPU, RAM, and GPU on Windows to tell you which local LLMs will run well on your machine and why. It feeds live cache-bypassing STREAM memory bandwidth and SIMD/DX12 compute probes into a Roofline model covering 26 verified open-weight models (1.2B to 70.6B).
+
+- **Live probes, not lookup tables:** Measures real sustained RAM/VRAM bandwidth, SIMD FP32/INT8 throughput, DX12 compute, and thermal stability (`tau`) directly on your machine.
+- **Zero footprint, zero external DLLs:** Single `~3.1 MiB` (`~3.2 MB` decimal) userspace executable using Windows' inbox FXC shader compiler (`d3dcompiler_47.dll`) with no model downloads or installer.
+- **Honest Roofline math:** Uses empirical file-level GGUF bitrates (`Q4_K_M`: `4.87 bpw`), exact `GQA`/`ISWA`/`MLA` KV caches, hybrid `-ngl` layer-split modeling, and Windows WDDM shared-memory spill detection.
+
+> **Early Preview Note:** Physical live runs so far cover integrated Ryzen 3 5300U + Vega 6 hardware; discrete GPU (`NVIDIA Tensor`, `AMD RDNA`, `Intel XMX`) and modern iGPU coefficients are calibrated from published `llama-bench` data. Help validate accuracy by submitting paired `which-model-ai --json` + `llama-bench -o json` results via the [Hardware Calibration Report](https://github.com/cybort18/which-model-AI/issues/new?template=calibration_report.yml) template.
 
 ---
 
-## Quick Start (Windows x86_64)
+## Sample Output
+
+Rendered from verbatim `which-model-ai v0.1.1` ANSI output (`.\target\release\which-model-ai.exe --standard`) on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 12 GiB Flex-Mode DDR4-3200, Radeon Vega 6 Unified UMA, Windows 11 `x86_64`):
+
+<p align="center">
+  <img alt="which-model-ai v0.1.1 terminal output on AMD Ryzen 3 5300U with Radeon Vega 6 Unified UMA" src="assets/terminal-demo.png" width="880" />
+</p>
+
+*Why `LPR-0.6B`?* A 15W integrated APU hits the `<= 4 s` 1K-prompt prefill target at `0.6B` dense parameters, while larger `1.2B–3.9B` models (`Llama-3.2-1B-Instruct`, `Qwen2.5-3B-Instruct`, `Gemma-3-4B-IT`) still fit in UMA memory and decode at readable speeds (`7.7–24.2 t/s`) with longer prompt startup. Notice also that on asymmetric Flex-Mode laptops, CPU STREAM bandwidth (`15.56 GB/s` here) can dip into the single-channel window depending on where Windows allocates the working set (see [METHODOLOGY.md](METHODOLOGY.md#6-honest-engineering-disclosures--limitations)).
+
+<details>
+<summary>View verbatim plain-text output (<code>--standard --no-color</code>)</summary>
+
+```text
+which-model-ai v0.1.1 | LPR v1.0 | Q4_K_M @ 4096 ctx | Standard
+------------------------------------------------------------------------
+Rating: LPR-0.6B  (AMD Radeon(TM) Graphics - Unified UMA)
+Bottleneck: Prompt processing speed (1K prefill). Larger ~1B-5B models still fit in memory and decode at readable speeds (>= 6 t/s), but long prompts take longer to start.
+
+CAPACITY TIERS (Q4_K_M @ 4096 ctx, 1K prompt)
+  Tier           Target            Max Params  Memory Cap  Decode Cap  Prefill Cap  Bottleneck     
+  -------------------------------------------------------------------------------------------------
+  Realtime       >= 30 t/s, <= 2s        0.3B        7.8B        1.0B         0.3B  Prefill Compute
+  Interactive *  >= 15 t/s, <= 4s        0.6B        7.8B        2.0B         0.6B  Prefill Compute
+  Usable         >= 6 t/s, <= 10s        1.6B        7.8B        5.1B         1.6B  Prefill Compute
+  Alt path: AMD Ryzen 3 5300U with Radeon Graphics (CPU RAM) -> Realtime 0.3B | Interactive 0.6B | Usable 1.5B
+
+HARDWARE MEASUREMENTS
+  CPU     : [ALT] AMD Ryzen 3 5300U with Radeon Graphics (4P/0E, 8T | L3 4.0 MiB | AVX2+FMA)
+  CPU Perf: STREAM 15.56 GB/s (read 16.60 GB/s) | FP32 385.1/381.8 GFLOPS | INT8 750.9 GOPS | tau 0.99
+  Memory  : 11.33 GiB OS RAM (5.39 GiB free) | Physical pool 11.81 GiB | Combined usable 5.87 GiB
+  GPU [0] : [PRIMARY] AMD Radeon(TM) Graphics (Unified UMA, LegacyNonMatrix) | Ded 0.48 GiB | Budget 5.59 GiB (Usable 5.59 GiB)
+  GPU Perf: STREAM 30.56 GB/s (192 MiB x3) | FP32 1087.8/1078.0 GFLOPS | tau 0.99 | PCIe N/A (UMA)
+
+COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
+  Model                            Arch              Memory    Decode  1K Prompt  Execution  Status     
+  ------------------------------------------------------------------------------------------------------
+  Llama-3.2-1B-Instruct            Dense 1.2B       1.5 GiB  24.2 t/s      8.0 s  UMA        Usable     
+  Qwen2.5-3B-Instruct              Dense 3.1B       2.6 GiB  10.2 t/s       20 s  UMA        Slow Prompt
+  Gemma-3-4B-IT                    Dense 3.9B       3.1 GiB   7.7 t/s       25 s  UMA        Slow Prompt
+  Qwen2.5-7B-Instruct              Dense 7.6B       5.3 GiB   4.2 t/s       49 s  UMA        Slow       
+  Llama-3.1-8B-Instruct            Dense 8.0B       5.8 GiB         -          -  -          Too Large  
+  Gemma-3-12B-IT                   Dense 11.8B      8.1 GiB         -          -  -          Too Large  
+  Qwen2.5-14B-Instruct             Dense 14.8B     10.0 GiB         -          -  -          Too Large  
+  DeepSeek-V2-Lite-Chat            MoE 15.7B/2.4B   9.9 GiB         -          -  -          Too Large  
+  Mistral-Small-24B-Instruct-2501  Dense 23.6B     14.9 GiB         -          -  -          Too Large  
+  Qwen3-30B-A3B                    MoE 30.5B/3.3B  18.7 GiB         -          -  -          Too Large  
+  Qwen2.5-32B-Instruct             Dense 32.8B     20.6 GiB         -          -  -          Too Large  
+  Llama-3.3-70B-Instruct           Dense 70.6B     42.7 GiB         -          -  -          Too Large  
+  Showing 12 of 26 verified models. Re-run with --explain to show all 26 models and Roofline math.
+```
+
+</details>
+
+---
+
+## Quick Start (Windows `x86_64`)
 
 ### 1. Ephemeral Zero-Footprint Run (PowerShell)
 
-Downloads the latest verified release binary into a temporary directory, checks its SHA-256 hash against `SHA256SUMS.txt`, runs the benchmark, and deletes all temporary files automatically on exit or `Ctrl+C`:
+Downloads the latest release binary into a temporary directory, verifies its SHA-256 hash against `SHA256SUMS.txt`, runs the benchmark, and deletes all temporary files automatically on exit or `Ctrl+C`:
 
 ```powershell
 irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 | iex
@@ -31,59 +111,14 @@ Get-Content .\run.ps1
 
 ### 2. Direct Binary Download or Build From Source
 
-- **Prebuilt Binary:** Download `which-model-ai-windows-x86_64.exe` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest) (~3.1 MB single executable, zero external DLLs).
+- **Prebuilt Binary:** Download `which-model-ai-windows-x86_64.exe` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest) (`~3.1 MiB` / `~3.2 MB` decimal single executable, zero external DLLs).
 - **Build From Source (Rust stable on `x86_64-pc-windows-msvc`):**
   ```powershell
   git clone https://github.com/cybort18/which-model-AI.git
   cd which-model-AI
-  cargo build --release
+  cargo build --release --locked
   .\target\release\which-model-ai.exe --standard
   ```
-
----
-
-## Sample Output
-
-Captured verbatim from `.\target\release\which-model-ai.exe --standard --no-color` on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 12 GiB Flex-Mode DDR4-3200, Radeon Vega 6 Unified UMA, Windows 11 x86_64):
-
-```text
-which-model-ai v0.1.0 | LPR v1.0 | Q4_K_M @ 4096 ctx | Standard
-------------------------------------------------------------------------
-Rating: LPR-0.3B  (AMD Ryzen 3 5300U with Radeon Graphics - CPU RAM)
-Bottleneck: Prompt processing speed (1K prefill). Larger ~1B-5B models still fit in memory and decode at readable speeds (>= 6 t/s), but long prompts take longer to start.
-
-CAPACITY TIERS (Q4_K_M @ 4096 ctx, 1K prompt)
-  Tier           Target            Max Params  Memory Cap  Decode Cap  Prefill Cap  Bottleneck     
-  -------------------------------------------------------------------------------------------------
-  Realtime       >= 30 t/s, <= 2s        0.2B        8.2B        1.0B         0.2B  Prefill Compute
-  Interactive *  >= 15 t/s, <= 4s        0.3B        8.2B        2.1B         0.3B  Prefill Compute
-  Usable         >= 6 t/s, <= 10s        0.8B        8.2B        5.3B         0.8B  Prefill Compute
-  Alt path: AMD Radeon(TM) Graphics (Unified UMA) -> Realtime 0.1B | Interactive 0.2B | Usable 0.6B
-
-HARDWARE MEASUREMENTS
-  CPU     : [PRIMARY] AMD Ryzen 3 5300U with Radeon Graphics (4P/0E, 8T | L3 4.0 MiB | AVX2+FMA)
-  CPU Perf: STREAM 25.77 GB/s (read 28.61 GB/s) | FP32 243.1/221.8 GFLOPS | INT8 437.0 GOPS | tau 0.91
-  Memory  : 11.33 GiB OS RAM (5.64 GiB free) | Physical pool 11.81 GiB | Combined usable 6.12 GiB
-  GPU [0] : [ALT] AMD Radeon(TM) Graphics (Unified UMA, LegacyNonMatrix) | Ded 0.48 GiB | Budget 5.59 GiB (Usable 5.59 GiB)
-  GPU Perf: STREAM 25.12 GB/s (192 MiB x3) | FP32 439.1/416.5 GFLOPS | tau 0.95 | PCIe N/A (UMA)
-
-COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
-  Model                            Arch              Memory    Decode  1K Prompt  Execution  Status     
-  ------------------------------------------------------------------------------------------------------
-  Llama-3.2-1B-Instruct            Dense 1.2B       1.3 GiB  25.2 t/s       16 s  CPU        Slow Prompt
-  Qwen2.5-3B-Instruct              Dense 3.1B       2.4 GiB  10.6 t/s       41 s  CPU        Slow Prompt
-  Gemma-3-4B-IT                    Dense 3.9B       2.9 GiB   8.0 t/s       51 s  CPU        Slow Prompt
-  Qwen2.5-7B-Instruct              Dense 7.6B       5.1 GiB   4.3 t/s       99 s  CPU        Slow       
-  Llama-3.1-8B-Instruct            Dense 8.0B       5.6 GiB   4.0 t/s      105 s  CPU        Slow       
-  Gemma-3-12B-IT                   Dense 11.8B      8.1 GiB         -          -  -          Too Large  
-  Qwen2.5-14B-Instruct             Dense 14.8B     10.0 GiB         -          -  -          Too Large  
-  DeepSeek-V2-Lite-Chat            MoE 15.7B/2.4B   9.9 GiB         -          -  -          Too Large  
-  Mistral-Small-24B-Instruct-2501  Dense 23.6B     14.9 GiB         -          -  -          Too Large  
-  Qwen3-30B-A3B                    MoE 30.5B/3.3B  18.7 GiB         -          -  -          Too Large  
-  Qwen2.5-32B-Instruct             Dense 32.8B     20.6 GiB         -          -  -          Too Large  
-  Llama-3.3-70B-Instruct           Dense 70.6B     42.7 GiB         -          -  -          Too Large  
-  Showing 12 of 26 verified models. Re-run with --explain to show all 26 models and Roofline math.
-```
 
 ---
 
@@ -153,9 +188,11 @@ Your headline rating (`LPR-X.XB`) is the largest dense model (in billions of par
 ## Documentation & Tooling
 
 - [METHODOLOGY.md](METHODOLOGY.md): Formal LPR v1.0 equations, verified GGUF bitrates, empirical calibration tables, and bibliography.
+- [docs/research_models_and_math.md](docs/research_models_and_math.md): Primary-source derivation of Roofline equations, GGUF effective bitrates, model registry configs, and `llama-bench` calibration.
+- [docs/research_windows_hw.md](docs/research_windows_hw.md): Windows Win32/DXGI/D3D12/WDDM/UMA hardware telemetry and `wgpu` DX12 FXC research notes.
 - [SECURITY.md](SECURITY.md): Vulnerability reporting, `irm | iex` verification, build provenance attestations, and unsigned binary disclosure.
 - [CONTRIBUTING.md](CONTRIBUTING.md): Development setup, CI checks, model registry guidelines, and calibration data submission.
 - [CHANGELOG.md](CHANGELOG.md): Release history and notable changes.
 - [tools/calibrate/README.md](tools/calibrate/README.md): Calibration harness for validating `which-model-ai --json` predictions against `llama-bench -o json`.
-- `scripts/sync_models.py`: Stdlib-only Hugging Face metadata validator/sync tool for `data/models.json`.
+- [`scripts/sync_models.py`](scripts/sync_models.py): Stdlib-only Hugging Face metadata validator/sync tool for `data/models.json`.
 - [LICENSE](LICENSE): Apache License 2.0.
