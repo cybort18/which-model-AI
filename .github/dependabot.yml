@@ -1,7 +1,5 @@
 version: 2
 updates:
-  # NOTE: Check compatibility between `windows` and `wgpu-hal` before merging major bumps
-  # so the dependency graph keeps a single unified `windows` crate version.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
@@ -11,6 +9,11 @@ updates:
       cargo-dependencies:
         patterns:
           - "*"
+    ignore:
+      # wgpu-hal 31.0.1 depends on windows ^0.62; ignore >= 0.63 so Cargo keeps a single
+      # unified `windows` crate graph without duplicate Win32 bindings until wgpu upgrades.
+      - dependency-name: "windows"
+        versions: [">= 0.63.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
