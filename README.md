@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/cybort18/which-model-AI/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/cybort18/which-model-AI/actions/workflows/ci.yml/badge.svg" /></a>
-  <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cybort18/which-model-AI?style=flat-square&color=0e7490" /></a>
+  <a href="https://github.com/cybort18/which-model-AI/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/cybort18/which-model-AI/ci.yml?branch=main&amp;style=flat-square&amp;label=CI" /></a>
+  <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cybort18/which-model-AI?style=flat-square&amp;color=0e7490" /></a>
   <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" /></a>
   <a href="#platform-roadmap"><img alt="Platform Windows 10/11 x86_64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x86__64-0078D4?style=flat-square" /></a>
   <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Binary size ~3.1 MiB" src="https://img.shields.io/badge/binary-~3.1%20MiB-2ea44f?style=flat-square" /></a>

@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Adaptive dark/light SVG header (`assets/header-dark.svg`, `assets/header-light.svg`), evergreen `1280x640` GitHub social preview card (`assets/social-preview.png`), and rendered ANSI terminal demo (`assets/terminal-demo.png`).
+
+### Changed
+- Redesigned `README.md` with adaptive `<picture>` header, Phase 1 platform/early-preview callout, unified `flat-square` badge row (including `shields.io` CI status), research document links (`docs/research_models_and_math.md`, `docs/research_windows_hw.md`), and `v0.1.1` sample output with Flex-Mode and `LPR-0.6B` context.
+- Regenerated `assets/social-preview.png` without a hardcoded patch version (`LPR v1.0 · Open Source`) and with higher-contrast repository URL text; aligned `assets/terminal-demo.png` to verbatim 2-space table/row indentation.
+- Added Dependabot `ignore` rule for `windows >= 0.63.0` in `.github/dependabot.yml` to preserve a single unified `windows` crate graph matching `wgpu-hal 31.0.1`.
+- Upgraded GitHub Actions workflow pins to `actions/checkout@v7`, `actions/attest-build-provenance@v4`, and `actions/upload-artifact@v7` (verified input/permission compatibility; `release.yml` steps execute on next tag push).
+
 ## [0.1.1] - 2026-12-20
 
 ### Added
