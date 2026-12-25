@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| `0.1.x` | Yes |
-| `< 0.1.0` | No |
+| `0.2.x` | Yes |
+| `< 0.2.0` | No |
 
 Security fixes are released on the latest minor branch and published via GitHub Releases with updated `SHA256SUMS.txt` and build provenance attestations.
 
