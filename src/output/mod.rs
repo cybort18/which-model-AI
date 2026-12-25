@@ -397,4 +397,59 @@ mod tests {
         let decoded2: CliJsonReport = serde_json::from_str(&json_str2).unwrap();
         assert_eq!(decoded2, decoded);
     }
+
+    #[test]
+    fn kv_quant_and_custom_prompt_propagate_through_lpr_terminal_and_legacy_json() {
+        use crate::engine::quant::KvCacheDtype;
+
+        let reg = ModelRegistry::load_embedded().unwrap();
+        let cfg = CalibrationConfig::default();
+        let snap = snap_rtx_4090();
+
+        // Test prompt > context/2 (3072 > 2048) and Q8_0 KV cache
+        let opts = CliOptions {
+            context_tokens: 4096,
+            prompt_tokens: Some(3072),
+            kv_quant: KvCacheDtype::Q8_0,
+            explain: true,
+            ..CliOptions::default()
+        };
+        let baseline_f16 =
+            LprBaseline::for_workload_with_options(opts.quant, 4096, KvCacheDtype::F16, 3072);
+        let baseline_q8 =
+            LprBaseline::for_workload_with_options(opts.quant, 4096, KvCacheDtype::Q8_0, 3072);
+        assert_eq!(baseline_q8.prompt_tokens, 3072);
+        assert_eq!(baseline_q8.decode_kv_eval_tokens, 3072); // >= prompt_tokens
+        assert_eq!(baseline_f16.decode_kv_eval_tokens, 3072);
+
+        let lpr_f16 = evaluate_system_lpr(&snap, Some(0), baseline_f16, &cfg);
+        let lpr_q8 = evaluate_system_lpr(&snap, Some(0), baseline_q8, &cfg);
+        assert!(lpr_q8.primary_path.interactive.p_mem_b >= lpr_f16.primary_path.interactive.p_mem_b);
+
+        let models_f16 =
+            reg.evaluate_all_with_options(&snap, Some(0), opts.quant, 4096, 3072, KvCacheDtype::F16, &cfg);
+        let models_q8 =
+            reg.evaluate_all_with_options(&snap, Some(0), opts.quant, 4096, 3072, KvCacheDtype::Q8_0, &cfg);
+        let qwen7_f16 = models_f16.iter().find(|m| m.repo_id == "Qwen/Qwen2.5-7B-Instruct").unwrap();
+        let qwen7_q8 = models_q8.iter().find(|m| m.repo_id == "Qwen/Qwen2.5-7B-Instruct").unwrap();
+        let ratio = qwen7_q8.evaluation.memory_requirement.kv_cache_bytes as f64
+            / qwen7_f16.evaluation.memory_requirement.kv_cache_bytes as f64;
+        assert!((ratio - 0.53125).abs() < 1e-3, "expected Q8_0/F16 KV ratio 0.53125, got {ratio}");
+
+        let rendered = render_terminal_report(&opts, &snap, &lpr_q8, &models_q8, &cfg, false);
+        assert_strictly_plain_ascii(&rendered);
+        assert!(rendered.contains("(KV q8_0)"));
+        assert!(rendered.contains("3K Prompt"));
+        assert!(rendered.contains("KV: Q8_0 (1.0625 B/elem)"));
+        assert!(!rendered.contains("KV: F16 (2.0 B/elem)"));
+
+        // Verify backward-compatible deserialization of schema v1.0 JSON missing `kv_quant`
+        let payload = CliJsonReport::build(&opts, &snap, &lpr_q8, &models_q8);
+        assert_eq!(payload.options.kv_quant, "q8_0");
+        assert_eq!(payload.options.prompt_tokens, 3072);
+        let mut raw_val: serde_json::Value = serde_json::to_value(&payload).unwrap();
+        raw_val["options"].as_object_mut().unwrap().remove("kv_quant");
+        let legacy: CliJsonReport = serde_json::from_value(raw_val).unwrap();
+        assert_eq!(legacy.options.kv_quant, "f16");
+    }
 }

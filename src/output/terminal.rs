@@ -8,6 +8,7 @@
 
 use crate::cli::{CliOptions, DeviceSelection};
 use crate::engine::lpr::{Bottleneck, LPR_SPEC_VERSION, LprReport, LprTier, PathLprEvaluation};
+use crate::engine::quant::KvCacheDtype;
 use crate::engine::roofline::{
     BYTES_PER_GIB, BYTES_PER_MIB, BackendKind, CalibrationConfig, ExecutionPlacement,
     resolve_prefill_tau,
@@ -221,8 +222,13 @@ pub fn render_terminal_report(
     };
 
     // 1. Crisp 1-line header
+    let kv_suffix = if opts.kv_quant != KvCacheDtype::F16 {
+        format!(" (KV {})", opts.kv_quant)
+    } else {
+        String::new()
+    };
     let header = format!(
-        "which-model-ai v{} | LPR v{} | {} @ {} ctx | {}",
+        "which-model-ai v{} | LPR v{} | {} @ {} ctx{kv_suffix} | {}",
         env!("CARGO_PKG_VERSION"),
         LPR_SPEC_VERSION,
         opts.quant,
@@ -756,10 +762,12 @@ fn write_explain_appendix(
     };
     let _ = writeln!(
         out,
-        "    Quantization: {} (effective {:.2} bpw vs {:.4} pure block{tied_note}) | KV: F16 (2.0 B/elem) | n_ubatch = {}",
+        "    Quantization: {} (effective {:.2} bpw vs {:.4} pure block{tied_note}) | KV: {} ({:.4} B/elem) | n_ubatch = {}",
         opts.quant,
         opts.quant.effective_bpw(),
         opts.quant.pure_block_bpw(),
+        report.baseline.kv_dtype.as_str().to_ascii_uppercase(),
+        report.baseline.kv_dtype.bytes_per_element(),
         config.prefill_ubatch_tokens,
     );
 

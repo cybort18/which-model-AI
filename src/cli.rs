@@ -5,7 +5,7 @@
 //! - `1`: runtime hardware probe / benchmark / serialization error
 //! - `2`: invalid flag, missing argument, out-of-range value, or mutually exclusive flags
 
-use crate::engine::quant::QuantFormat;
+use crate::engine::quant::{KvCacheDtype, QuantFormat};
 use crate::platform::BenchMode;
 use lexopt::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,8 @@ pub const MIN_CONTEXT_TOKENS: u32 = 256;
 pub const MAX_CONTEXT_TOKENS: u32 = 1_048_576;
 /// Default target context window (`4096` tokens, matching LPR v1.0 baseline).
 pub const DEFAULT_CONTEXT_TOKENS: u32 = 4_096;
+/// Default prompt prefill length (`1024` tokens, capped at `context_tokens`).
+pub const DEFAULT_PROMPT_TOKENS: u32 = 1_024;
 
 /// Target execution device selection parsed from `--device`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -50,7 +52,9 @@ impl DeviceSelection {
 pub struct CliOptions {
     pub json: bool,
     pub context_tokens: u32,
+    pub prompt_tokens: Option<u32>,
     pub quant: QuantFormat,
+    pub kv_quant: KvCacheDtype,
     pub mode: BenchMode,
     pub explain: bool,
     pub device: DeviceSelection,
@@ -62,11 +66,30 @@ impl Default for CliOptions {
         Self {
             json: false,
             context_tokens: DEFAULT_CONTEXT_TOKENS,
+            prompt_tokens: None,
             quant: QuantFormat::Q4_K_M,
+            kv_quant: KvCacheDtype::F16,
             mode: BenchMode::Standard,
             explain: false,
             device: DeviceSelection::Auto,
             no_color: false,
+        }
+    }
+}
+
+impl CliOptions {
+    /// Resolves the effective prompt length (`--prompt` if set, otherwise `min(context_tokens, 1024)`).
+    #[must_use]
+    pub const fn effective_prompt_tokens(&self) -> u32 {
+        match self.prompt_tokens {
+            Some(p) => p,
+            None => {
+                if self.context_tokens < DEFAULT_PROMPT_TOKENS {
+                    self.context_tokens
+                } else {
+                    DEFAULT_PROMPT_TOKENS
+                }
+            }
         }
     }
 }
@@ -170,6 +193,36 @@ fn parse_with_parser(mut parser: lexopt::Parser) -> Result<CliAction, CliError> 
                     ))
                 })?;
             }
+            Long("kv-quant") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                opts.kv_quant = KvCacheDtype::from_str(&raw).map_err(|_| {
+                    CliError::new(format!(
+                        "invalid --kv-quant value `{raw}`: expected one of F16, Q8_0, Q4_0"
+                    ))
+                })?;
+            }
+            Long("prompt") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                let tokens = raw.parse::<u32>().map_err(|_| {
+                    CliError::new(format!(
+                        "invalid --prompt value `{raw}`: expected an integer between 1 and {MAX_CONTEXT_TOKENS}"
+                    ))
+                })?;
+                if tokens == 0 || tokens > MAX_CONTEXT_TOKENS {
+                    return Err(CliError::new(format!(
+                        "--prompt value {tokens} out of range (expected 1..={MAX_CONTEXT_TOKENS})"
+                    )));
+                }
+                opts.prompt_tokens = Some(tokens);
+            }
             Long("device") => {
                 let raw: String = parser
                     .value()
@@ -182,6 +235,16 @@ fn parse_with_parser(mut parser: lexopt::Parser) -> Result<CliAction, CliError> 
                 return Err(CliError::new(other.unexpected().to_string()));
             }
         }
+    }
+
+    // Cross-validate after loop so flag ordering (--prompt before --context) never breaks.
+    if let Some(prompt) = opts.prompt_tokens
+        && prompt > opts.context_tokens
+    {
+        return Err(CliError::new(format!(
+            "--prompt value {prompt} exceeds --context value {} (prompt must fit within context window)",
+            opts.context_tokens
+        )));
     }
 
     Ok(CliAction::Run(opts))
@@ -237,7 +300,9 @@ USAGE:
 
 OPTIONS:
     --context <TOKENS>   Target context window in tokens (default: 4096, range: 256..=1048576)
-    --quant <FORMAT>     Quantization format: F16, Q8_0, Q6_K, Q4_K_M, Q3_K_M (default: Q4_K_M)
+    --prompt <TOKENS>    Prompt prefill length for TTFT (default: min(context, 1024), range: 1..=context)
+    --quant <FORMAT>     Weight quantization: F16, Q8_0, Q6_K, Q4_K_M, Q3_K_M (default: Q4_K_M)
+    --kv-quant <FORMAT>  KV cache precision: F16, Q8_0, Q4_0 (default: F16; matches llama.cpp -ctk/-ctv)
     --quick              Fast screening benchmark (~2 s sustained CPU, ~0.8 s GPU)
     --soak               Extended thermal soak benchmark (~45 s CPU, ~15 s GPU)
     --device <TARGET>    Target device: auto, cpu, or 0-based GPU index (default: auto)
@@ -272,6 +337,10 @@ mod tests {
             "--quick",
             "--quant",
             "q8_0",
+            "--kv-quant",
+            "q4_0",
+            "--prompt",
+            "2048",
             "--context",
             "8192",
             "--device",
@@ -287,13 +356,22 @@ mod tests {
             CliAction::Run(CliOptions {
                 json: true,
                 context_tokens: 8192,
+                prompt_tokens: Some(2048),
                 quant: QuantFormat::Q8_0,
+                kv_quant: KvCacheDtype::Q4_0,
                 mode: BenchMode::Quick,
                 explain: true,
                 device: DeviceSelection::CpuOnly,
                 no_color: true,
             })
         );
+
+        // Reverse order (--prompt before --context) and default prompt capping at min(ctx, 1024)
+        let small_ctx = parse_args_from(["--context", "512"]).unwrap();
+        let CliAction::Run(small_opts) = small_ctx else {
+            panic!("expected Run");
+        };
+        assert_eq!(small_opts.effective_prompt_tokens(), 512);
 
         assert_eq!(
             parse_args_from(["--device=0", "--soak"]).unwrap(),
@@ -324,11 +402,24 @@ mod tests {
         assert!(parse_args_from(["--context", "256"]).is_ok());
         assert!(parse_args_from(["--context", "1048576"]).is_ok());
 
+        // Prompt bounds (1..=context_tokens)
+        assert!(parse_args_from(["--prompt", "0"]).is_err());
+        assert!(parse_args_from(["--prompt", "8192"]).is_err()); // exceeds default 4096 ctx
+        assert!(parse_args_from(["--context", "512", "--prompt", "1024"]).is_err());
+        assert!(parse_args_from(["--prompt", "abc"]).is_err());
+        assert!(parse_args_from(["--prompt", "1", "--context", "256"]).is_ok());
+
         // Quantization validation (case-insensitive valid, invalid rejected)
         for q in ["f16", "Q8_0", "q6_k", "q4_k_m", "Q3_K_M"] {
             assert!(parse_args_from(["--quant", q]).is_ok(), "quant {q}");
         }
         assert!(parse_args_from(["--quant", "Q2_K_BOGUS"]).is_err());
+
+        // KV cache quantization validation
+        for kv in ["f16", "FP16", "q8_0", "Q8", "q4_0", "Q4"] {
+            assert!(parse_args_from(["--kv-quant", kv]).is_ok(), "kv {kv}");
+        }
+        assert!(parse_args_from(["--kv-quant", "Q2_K"]).is_err());
 
         // Device validation
         assert!(parse_args_from(["--device", "gpu0"]).is_err());

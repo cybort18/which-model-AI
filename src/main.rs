@@ -102,13 +102,21 @@ fn main() {
             gpu_benches,
         };
         let cfg = CalibrationConfig::default();
-        let baseline = LprBaseline::for_workload(opts.quant, opts.context_tokens);
+        let prompt_tokens = opts.effective_prompt_tokens();
+        let baseline = LprBaseline::for_workload_with_options(
+            opts.quant,
+            opts.context_tokens,
+            opts.kv_quant,
+            prompt_tokens,
+        );
         let lpr_report = evaluate_system_lpr(&snapshot, eval_gpu_idx, baseline, &cfg);
-        let evaluated_models = registry.evaluate_all(
+        let evaluated_models = registry.evaluate_all_with_options(
             &snapshot,
             eval_gpu_idx,
             opts.quant,
             opts.context_tokens,
+            prompt_tokens,
+            opts.kv_quant,
             &cfg,
         );
 

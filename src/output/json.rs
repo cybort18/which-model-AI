@@ -15,11 +15,17 @@ pub const JSON_SCHEMA_VERSION: &str = "1.0";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonOptions {
     pub quant: String,
+    #[serde(default = "default_kv_quant")]
+    pub kv_quant: String,
     pub context_tokens: u32,
     pub prompt_tokens: u32,
     pub mode: BenchMode,
     pub device: String,
     pub explain: bool,
+}
+
+fn default_kv_quant() -> String {
+    "f16".to_owned()
 }
 
 /// Measured CPU and GPU benchmark payload serialized into the JSON report.
@@ -83,8 +89,9 @@ impl CliJsonReport {
             tool_version: env!("CARGO_PKG_VERSION").to_owned(),
             options: JsonOptions {
                 quant: opts.quant.as_str().to_owned(),
+                kv_quant: opts.kv_quant.as_str().to_owned(),
                 context_tokens: opts.context_tokens,
-                prompt_tokens: opts.context_tokens.min(1024),
+                prompt_tokens: opts.effective_prompt_tokens(),
                 mode: opts.mode,
                 device: opts.device.display_label(),
                 explain: opts.explain,

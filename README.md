@@ -148,7 +148,9 @@ Your headline rating (`LPR-X.XB`) is the largest dense model (in billions of par
 | Flag | Default | Description |
 |---|---|---|
 | `--context <TOKENS>` | `4096` | Target context window in tokens (`256..=1048576`). |
+| `--prompt <TOKENS>` | `min(context, 1024)` | Prompt prefill length for TTFT (`1..=context`; non-default deviates from LPR v1.0 baseline). |
 | `--quant <FORMAT>` | `Q4_K_M` | Weight quantization (`F16`, `Q8_0`, `Q6_K`, `Q4_K_M`, `Q3_K_M`, case-insensitive). |
+| `--kv-quant <FORMAT>` | `F16` | KV cache precision (`F16`, `Q8_0`, `Q4_0`, case-insensitive; matches `llama.cpp` `-ctk`/`-ctv`; `Q8_0` reduces the KV cache portion by ~46.9%). |
 | `--quick` | off | Fast screening benchmark (~2 s sustained CPU, ~0.8 s GPU). |
 | `--standard` | default | Standard sustained benchmark (~6 s CPU, ~2.5 s GPU; default when omitted). |
 | `--soak` | off | Extended thermal soak benchmark (~45 s CPU, ~15 s GPU). Mutually exclusive with `--quick`/`--standard`. |

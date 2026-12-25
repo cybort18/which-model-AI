@@ -185,6 +185,9 @@ pub enum KvCacheDtype {
 }
 
 impl KvCacheDtype {
+    /// All supported KV cache precision formats ordered from highest to lowest precision.
+    pub const ALL: [Self; 3] = [Self::F16, Self::Q8_0, Self::Q4_0];
+
     /// Exact bytes stored per KV tensor element (verified from `ggml-common.h` §2.1).
     #[must_use]
     pub const fn bytes_per_element(self) -> f64 {
@@ -215,6 +218,21 @@ impl KvCacheDtype {
 impl fmt::Display for KvCacheDtype {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for KvCacheDtype {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "F16" | "FP16" | "BF16" => Ok(Self::F16),
+            "Q8_0" | "Q8" => Ok(Self::Q8_0),
+            "Q4_0" | "Q4" => Ok(Self::Q4_0),
+            other => Err(format!(
+                "unsupported KV cache quantization '{other}' (expected one of: F16, Q8_0, Q4_0)"
+            )),
+        }
     }
 }
 

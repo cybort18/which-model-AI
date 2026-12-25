@@ -80,6 +80,46 @@ impl LprBaseline {
             decode_kv_eval_tokens: context_tokens / 2,
         }
     }
+
+    /// Constructs a workload baseline with explicit KV cache precision and prompt prefill length.
+    ///
+    /// Clamps `prompt_tokens` into `[1, max(1, context_tokens)]` and keeps `decode_kv_eval_tokens`
+    /// at least as large as `prompt_tokens` (`max(prompt_tokens, context_tokens / 2)`), matching
+    /// [`evaluate_model`]'s decode KV fill invariant. Identical to [`Self::v1_0`] when called with
+    /// `(QuantFormat::Q4_K_M, 4096, KvCacheDtype::F16, 1024)`.
+    #[must_use]
+    pub const fn for_workload_with_options(
+        quant: QuantFormat,
+        context_tokens: u32,
+        kv_dtype: KvCacheDtype,
+        prompt_tokens: u32,
+    ) -> Self {
+        let max_ctx = if context_tokens == 0 {
+            1
+        } else {
+            context_tokens
+        };
+        let clamped_prompt = if prompt_tokens == 0 {
+            1
+        } else if prompt_tokens > max_ctx {
+            max_ctx
+        } else {
+            prompt_tokens
+        };
+        let half_ctx = context_tokens / 2;
+        let decode_kv_eval_tokens = if clamped_prompt > half_ctx {
+            clamped_prompt
+        } else {
+            half_ctx
+        };
+        Self {
+            quant,
+            context_tokens,
+            kv_dtype,
+            prompt_tokens: clamped_prompt,
+            decode_kv_eval_tokens,
+        }
+    }
 }
 
 /// Standardized LPR v1.0 usability / latency tiers.

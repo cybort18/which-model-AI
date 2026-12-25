@@ -51,14 +51,104 @@ $RepoSlug = 'cybort18/which-model-AI'
 $AssetName = 'which-model-ai-windows-x86_64.exe'
 $ChecksumsName = 'SHA256SUMS.txt'
 
+function Split-CliArguments {
+    param([string]$CommandLine)
+    $result = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) {
+        return @()
+    }
+
+    $len = $CommandLine.Length
+    $i = 0
+    while ($i -lt $len) {
+        while ($i -lt $len -and [char]::IsWhiteSpace($CommandLine[$i])) { $i++ }
+        if ($i -ge $len) { break }
+
+        $sb = New-Object System.Text.StringBuilder
+        $quote = [char]0
+        $sawToken = $false
+
+        while ($i -lt $len) {
+            $ch = $CommandLine[$i]
+            if ($quote -eq [char]0) {
+                if ([char]::IsWhiteSpace($ch)) { break }
+                if ($ch -eq '"' -or $ch -eq "'") {
+                    $quote = $ch
+                    $sawToken = $true
+                    $i++
+                    continue
+                }
+                if ($ch -eq '\') {
+                    $bsCount = 0
+                    while ($i -lt $len -and $CommandLine[$i] -eq '\') { $bsCount++; $i++ }
+                    if ($i -lt $len -and $CommandLine[$i] -eq '"') {
+                        [void]$sb.Append('\', [int][Math]::Floor($bsCount / 2))
+                        if (($bsCount % 2) -eq 1) {
+                            [void]$sb.Append('"')
+                            $sawToken = $true
+                            $i++
+                        }
+                    } else {
+                        [void]$sb.Append('\', $bsCount)
+                        $sawToken = $true
+                    }
+                    continue
+                }
+                [void]$sb.Append($ch)
+                $sawToken = $true
+                $i++
+            } elseif ($quote -eq '"') {
+                if ($ch -eq '\') {
+                    $bsCount = 0
+                    while ($i -lt $len -and $CommandLine[$i] -eq '\') { $bsCount++; $i++ }
+                    if ($i -lt $len -and $CommandLine[$i] -eq '"') {
+                        [void]$sb.Append('\', [int][Math]::Floor($bsCount / 2))
+                        if (($bsCount % 2) -eq 1) {
+                            [void]$sb.Append('"')
+                            $i++
+                        } else {
+                            $quote = [char]0
+                            $i++
+                        }
+                    } else {
+                        [void]$sb.Append('\', $bsCount)
+                    }
+                    continue
+                }
+                if ($ch -eq '"') {
+                    $quote = [char]0
+                    $i++
+                    continue
+                }
+                [void]$sb.Append($ch)
+                $i++
+            } else {
+                # Single-quoted literal segment (PowerShell-style).
+                if ($ch -eq "'") {
+                    $quote = [char]0
+                    $i++
+                    continue
+                }
+                [void]$sb.Append($ch)
+                $i++
+            }
+        }
+
+        if ($quote -ne [char]0) {
+            throw "Unterminated quote in arguments: $CommandLine"
+        }
+        if ($sawToken) {
+            $result.Add($sb.ToString())
+        }
+    }
+    return $result.ToArray()
+}
+
 $EffectiveArgsText = $CliArgs
 if ([string]::IsNullOrWhiteSpace($EffectiveArgsText) -and -not [string]::IsNullOrWhiteSpace($env:WHICH_MODEL_AI_ARGS)) {
     $EffectiveArgsText = $env:WHICH_MODEL_AI_ARGS
 }
 $ArgList = @()
-if (-not [string]::IsNullOrWhiteSpace($EffectiveArgsText)) {
-    $ArgList = @($EffectiveArgsText.Trim() -split '\s+' | Where-Object { $_ -ne '' })
-}
 
 $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('which-model-ai-' + [Guid]::NewGuid().ToString('N'))
 $ExePath = Join-Path $TempDir $AssetName
@@ -67,6 +157,7 @@ $ExitCode = 1
 $ErrorMessage = $null
 
 try {
+    $ArgList = @(Split-CliArguments -CommandLine $EffectiveArgsText)
     New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
 
     $MatchNames = @($AssetName)

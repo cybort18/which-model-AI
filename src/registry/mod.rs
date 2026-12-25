@@ -230,7 +230,34 @@ impl ModelRegistry {
         config: &CalibrationConfig,
     ) -> Vec<EvaluatedModel> {
         let prompt_tokens = context_tokens.min(1024);
-        let kv_eval_tokens = Some(context_tokens / 2);
+        self.evaluate_all_with_options(
+            snapshot,
+            gpu_index,
+            quant,
+            context_tokens,
+            prompt_tokens,
+            KvCacheDtype::F16,
+            config,
+        )
+    }
+
+    /// Evaluates every model in the registry with explicit `prompt_tokens` and `kv_dtype`.
+    ///
+    /// Uses `kv_eval_tokens = Some(prompt_tokens.max(context_tokens / 2))` so decode evaluation
+    /// never inspects a KV fill smaller than the prefilled prompt.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_all_with_options(
+        &self,
+        snapshot: &SystemBenchmarkSnapshot,
+        gpu_index: Option<usize>,
+        quant: QuantFormat,
+        context_tokens: u32,
+        prompt_tokens: u32,
+        kv_dtype: KvCacheDtype,
+        config: &CalibrationConfig,
+    ) -> Vec<EvaluatedModel> {
+        let kv_eval_tokens = Some(prompt_tokens.max(context_tokens / 2));
 
         self.models
             .iter()
@@ -243,7 +270,7 @@ impl ModelRegistry {
                     context_tokens,
                     prompt_tokens,
                     kv_eval_tokens,
-                    KvCacheDtype::F16,
+                    kv_dtype,
                     snapshot,
                     gpu_index,
                     config,
