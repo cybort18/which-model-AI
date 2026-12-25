@@ -28,13 +28,13 @@
 
 ## Sample Output
 
-Rendered from verbatim `which-model-ai v0.2.0` ANSI output (`.\target\release\which-model-ai.exe --standard`) on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 12 GiB Flex-Mode DDR4-3200, Radeon Vega 6 Unified UMA, Windows 11 `x86_64`, with background apps occupying most RAM):
+Rendered from verbatim output of the updated `v0.2.1` table layout (captured just before the version bump, so the header prints `v0.2.0`; `.\target\release\which-model-ai.exe --standard --no-color`) with ANSI colors matching `src/output/terminal.rs`, on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 11.33 GiB OS RAM with 5.87 GiB free, Radeon Vega 6 Unified UMA, Windows 11 `x86_64`):
 
 <p align="center">
-  <img alt="which-model-ai v0.2.0 terminal output on AMD Ryzen 3 5300U with Radeon Vega 6 Unified UMA" src="assets/terminal-demo.png" width="880" />
+  <img alt="which-model-ai terminal output on AMD Ryzen 3 5300U with 5.87 GiB free RAM" src="assets/terminal-demo.png" width="880" />
 </p>
 
-*Why `LPR-0.5B`?* A 15W integrated laptop GPU hits the `<= 4 s` startup target at `0.5B` dense parameters, while `Qwen2.5-0.5B-Instruct` runs at `61.7 t/s` (`Usable`) and `Llama-3.2-1B-Instruct` still fits in memory at `24.5 t/s` with a slower `14 s` startup on a 1K-token prompt. Freeing background RAM allows larger `3B–4B` models to fit as well.
+*Why `LPR-0.3B`?* On this run (CPU RAM primary path at `25.52 GB/s` STREAM, `351.6 GOPS` INT8, `5.87 GiB` free RAM / `6.36 GiB` combined usable), 1K-token prompt prefill caps the `<= 4 s` `Interactive` tier at `0.3B` parameters. `Qwen2.5-0.5B-Instruct` hits `62.6 t/s` with a `7.6 s` startup (`Usable`); `Llama-3.2-1B-Instruct` (`24.9 t/s`, `19 s`), `Qwen2.5-3B-Instruct` (`10.4 t/s`, `46 s`), and `Gemma-3-4B-IT` (`8.0 t/s`, `58 s`) still decode at readable speeds (`>= 6 t/s`) with slower prompt startup (`Slow Prompt`); `Qwen2.5-7B-Instruct` (`4.3 t/s`, `113 s`) and `Llama-3.1-8B-Instruct` (`4.0 t/s`, `2.0 m`) drop below reading speed (`Slow`); and only the two nearest `Too Large` models (`Gemma-3-12B-IT` at `8.1 GiB`, `DeepSeek-V2-Lite-Chat` at `9.9 GiB`) appear dimmed, with `6` larger `Too Large` anchor models omitted.
 
 <details>
 <summary>View verbatim plain-text output (<code>--standard --no-color</code>)</summary>
@@ -42,42 +42,36 @@ Rendered from verbatim `which-model-ai v0.2.0` ANSI output (`.\target\release\wh
 ```text
 which-model-ai v0.2.0 | LPR v1.0 | Q4_K_M @ 4096 ctx | Standard
 ------------------------------------------------------------------------
-Rating: LPR-0.5B  (AMD Radeon(TM) Graphics - Unified UMA)
-Bottleneck: Prompt processing speed (1K prefill). Larger ~1B-2B models still fit in memory and decode at readable speeds (>= 6 t/s), but long prompts take longer to start.
+Rating: LPR-0.3B  (AMD Ryzen 3 5300U with Radeon Graphics - CPU RAM)
+Bottleneck: Prompt processing speed (1K prefill). Larger ~1B-5B models still fit in memory and decode at readable speeds (>= 6 t/s), but long prompts take longer to start.
 
 CAPACITY TIERS (Q4_K_M @ 4096 ctx, 1K prompt)
   Tier           Target            Max Params  Memory Cap  Decode Cap  Prefill Cap  Bottleneck     
   -------------------------------------------------------------------------------------------------
-  Realtime       >= 30 t/s, <= 2s        0.2B        2.7B        0.5B         0.2B  Prefill Compute
-  Interactive *  >= 15 t/s, <= 4s        0.5B        2.7B        1.0B         0.5B  Prefill Compute
-  Usable         >= 6 t/s, <= 10s        1.1B        2.7B        2.5B         1.1B  Prefill Compute
-  Alt path: AMD Ryzen 3 5300U with Radeon Graphics (CPU RAM) -> Realtime 0.2B | Interactive 0.4B | Usable 0.9B
+  Realtime       >= 30 t/s, <= 2s        0.1B        8.6B        1.0B         0.1B  Prefill Compute
+  Interactive *  >= 15 t/s, <= 4s        0.3B        8.6B        2.0B         0.3B  Prefill Compute
+  Usable         >= 6 t/s, <= 10s        0.7B        8.6B        5.3B         0.7B  Prefill Compute
+  Alt path: AMD Radeon(TM) Graphics (Unified UMA) -> Realtime 0.1B | Interactive 0.3B | Usable 0.6B
 
 HARDWARE MEASUREMENTS
-  CPU     : [ALT] AMD Ryzen 3 5300U with Radeon Graphics (4P/0E, 8T | L3 4.0 MiB | AVX2+FMA)
-  CPU Perf: STREAM 25.13 GB/s (read 23.77 GB/s) | FP32 308.1/291.0 GFLOPS | INT8 482.7 GOPS | tau 0.94
-  Memory  : 11.33 GiB OS RAM (1.96 GiB free) | Physical pool 11.81 GiB | Combined usable 2.44 GiB
-  GPU [0] : [PRIMARY] AMD Radeon(TM) Graphics (Unified UMA, LegacyNonMatrix) | Ded 0.48 GiB | Budget 5.59 GiB (Usable 2.44 GiB)
-  GPU Perf: STREAM 15.44 GB/s (169 MiB x3) | FP32 945.2/775.9 GFLOPS | tau 0.82 | PCIe N/A (UMA)
+  CPU     : [PRIMARY] AMD Ryzen 3 5300U with Radeon Graphics (4P/0E, 8T | L3 4.0 MiB | AVX2+FMA)
+  CPU Perf: STREAM 25.52 GB/s (read 26.85 GB/s) | FP32 184.0/182.3 GFLOPS | INT8 351.6 GOPS | tau 0.99
+  Memory  : 11.33 GiB OS RAM (5.87 GiB free) | Physical pool 11.81 GiB | Combined usable 6.36 GiB
+  GPU [0] : [ALT] AMD Radeon(TM) Graphics (Unified UMA, LegacyNonMatrix) | Ded 0.48 GiB | Budget 5.59 GiB (Usable 5.59 GiB)
+  GPU Perf: STREAM 28.25 GB/s (192 MiB x3) | FP32 442.0/434.7 GFLOPS | tau 0.98 | PCIe N/A (UMA)
 
 COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
-  Model                            Arch              Memory    Decode  1K Prompt  Execution  Status     
-  ------------------------------------------------------------------------------------------------------
-  Qwen2.5-0.5B-Instruct            Dense 0.5B       0.8 GiB  61.7 t/s      5.8 s  CPU        Usable     
-  Llama-3.2-1B-Instruct            Dense 1.2B       1.3 GiB  24.5 t/s       14 s  CPU        Slow Prompt
-  Qwen2.5-3B-Instruct              Dense 3.1B       2.6 GiB         -          -  -          Too Large  
-  Gemma-3-4B-IT                    Dense 3.9B       3.1 GiB         -          -  -          Too Large  
-  Qwen2.5-7B-Instruct              Dense 7.6B       5.3 GiB         -          -  -          Too Large  
-  Llama-3.1-8B-Instruct            Dense 8.0B       5.8 GiB         -          -  -          Too Large  
-  Gemma-3-12B-IT                   Dense 11.8B      8.1 GiB         -          -  -          Too Large  
-  Qwen2.5-14B-Instruct             Dense 14.8B     10.0 GiB         -          -  -          Too Large  
-  DeepSeek-V2-Lite-Chat            MoE 15.7B/2.4B   9.9 GiB         -          -  -          Too Large  
-  Mistral-Small-24B-Instruct-2501  Dense 23.6B     14.9 GiB         -          -  -          Too Large  
-  GLM-4.7-Flash-30B-A3B            MoE 29.9B/3.0B  18.2 GiB         -          -  -          Too Large  
-  Qwen3-30B-A3B                    MoE 30.5B/3.3B  18.7 GiB         -          -  -          Too Large  
-  Qwen2.5-32B-Instruct             Dense 32.8B     20.6 GiB         -          -  -          Too Large  
-  Llama-3.3-70B-Instruct           Dense 70.6B     42.7 GiB         -          -  -          Too Large  
-  Showing 14 of 70 verified models. Re-run with --explain to show all 70 models and Roofline math.
+  Model                  Arch             Memory    Decode  1K Prompt  Execution  Status     
+  -------------------------------------------------------------------------------------------
+  Qwen2.5-0.5B-Instruct  Dense 0.5B      0.8 GiB  62.6 t/s      7.6 s  CPU        Usable     
+  Llama-3.2-1B-Instruct  Dense 1.2B      1.3 GiB  24.9 t/s       19 s  CPU        Slow Prompt
+  Qwen2.5-3B-Instruct    Dense 3.1B      2.4 GiB  10.4 t/s       46 s  CPU        Slow Prompt
+  Gemma-3-4B-IT          Dense 3.9B      2.9 GiB   8.0 t/s       58 s  CPU        Slow Prompt
+  Qwen2.5-7B-Instruct    Dense 7.6B      5.1 GiB   4.3 t/s      113 s  CPU        Slow       
+  Llama-3.1-8B-Instruct  Dense 8.0B      5.6 GiB   4.0 t/s      2.0 m  CPU        Slow       
+  Gemma-3-12B-IT         Dense 11.8B     8.1 GiB         -          -  -          Too Large  
+  DeepSeek-V2-Lite-Chat  MoE 15.7B/2.4B  9.9 GiB         -          -  -          Too Large  
+  Showing 8 of 70 verified models (6 larger Too Large models omitted). Re-run with --explain to show all 70 models and Roofline math.
 ```
 
 </details>

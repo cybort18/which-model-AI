@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-25
+
+### Changed
+- Rendered `Too Large` status badges in dimmed text (`SGR 2`) instead of red (`SGR 31`) in the terminal report (`src/output/terminal.rs`), keeping `Slow` in red so runnable and slow-but-fitting models stand out clearly.
+- Capped `Too Large` rows in the default curated summary table to the 2 smallest/nearest entries by required memory (`MAX_CURATED_TOO_LARGE = 2`), adding an omitted-count note to the footer while leaving `select_curated_models`'s public signature, `--explain`, and `--json` (`schema_version = "1.0"`) unchanged with all 70 models.
+- Refreshed `assets/terminal-demo.png` and the `README.md` sample output from a live Ryzen 3 5300U run with 5.87 GiB free RAM showing the updated table layout.
+
+### Added
+- Unit test `low_memory_curated_summary_caps_and_dims_too_large_while_keeping_slow_red` in `src/output/mod.rs` verifying the 2-row `Too Large` cap, ANSI dim vs red styling, and full 70-model coverage in `--explain` and `--json`.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added
@@ -56,7 +66,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Stdlib-only `tools/calibrate/calibrate.py` calibration harness supporting Windows PowerShell 5.1 UTF-16LE/UTF-8 BOM JSON inputs and automatic `-nopo 1 -dev none` guarding for pure-CPU `llama-bench` runs.
 - Documentation (`README.md`, `METHODOLOGY.md`, `docs/research_models_and_math.md`, `docs/research_windows_hw.md`) and GitHub Actions CI & Release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) with `< 8 MB` size check, `SHA256SUMS.txt`, and build provenance attestations.
 
-[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/cybort18/which-model-AI/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/cybort18/which-model-AI/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/cybort18/which-model-AI/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/cybort18/which-model-AI/releases/tag/v0.1.0

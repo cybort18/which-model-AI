@@ -154,15 +154,18 @@ impl Style {
             ModelStatus::Realtime => self.green_bold(padded),
             ModelStatus::Interactive => self.green(padded),
             ModelStatus::Usable | ModelStatus::SlowPrompt => self.yellow(padded),
-            ModelStatus::Slow | ModelStatus::TooLarge => self.red(padded),
+            ModelStatus::Slow => self.red(padded),
+            ModelStatus::TooLarge => self.dim(padded),
         }
     }
 }
 
-/// Selects the curated default model slice (12–14 representative models spanning 1B–70B plus any
-/// hybrid-offload boundary models) while preserving original registry order.
-#[must_use]
-pub fn select_curated_models(models: &[EvaluatedModel]) -> Vec<&EvaluatedModel> {
+/// Maximum number of `ModelStatus::TooLarge` rows retained in the default curated summary table.
+const MAX_CURATED_TOO_LARGE: usize = 2;
+
+/// Selects the curated default model slice plus the count of larger `TooLarge` anchor rows omitted
+/// by [`MAX_CURATED_TOO_LARGE`], preserving original registry order.
+fn select_curated_models_with_omitted(models: &[EvaluatedModel]) -> (Vec<&EvaluatedModel>, usize) {
     let mut selected_indices: Vec<bool> = vec![false; models.len()];
 
     for (idx, m) in models.iter().enumerate() {
@@ -193,11 +196,39 @@ pub fn select_curated_models(models: &[EvaluatedModel]) -> Vec<&EvaluatedModel> 
         }
     }
 
-    models
+    // Cap `TooLarge` rows in the default summary to the smallest/nearest entries by required memory
+    // so fitting models stay prominent while preserving the immediate next size boundary.
+    let mut too_large_selected: Vec<(u64, usize)> = models
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, m)| {
+            (selected_indices[idx] && m.status == ModelStatus::TooLarge)
+                .then_some((m.evaluation.memory_requirement.total_required_bytes, idx))
+        })
+        .collect();
+    let mut omitted_too_large = 0usize;
+    if too_large_selected.len() > MAX_CURATED_TOO_LARGE {
+        too_large_selected.sort_unstable();
+        for &(_, idx) in &too_large_selected[MAX_CURATED_TOO_LARGE..] {
+            selected_indices[idx] = false;
+            omitted_too_large += 1;
+        }
+    }
+
+    let selected = models
         .iter()
         .enumerate()
         .filter_map(|(idx, m)| selected_indices[idx].then_some(m))
-        .collect()
+        .collect();
+    (selected, omitted_too_large)
+}
+
+/// Selects the curated default model slice (representative anchor models spanning 0.5B-70B, up to
+/// 2 hybrid-offload boundary models, and at most 2 smallest `TooLarge` rows) while preserving
+/// original registry order.
+#[must_use]
+pub fn select_curated_models(models: &[EvaluatedModel]) -> Vec<&EvaluatedModel> {
+    select_curated_models_with_omitted(models).0
 }
 
 /// Renders the complete plain-English terminal report as a `String`.
@@ -282,10 +313,10 @@ pub fn render_terminal_report(
     let _ = writeln!(out);
 
     // 5. Compatible Open-Weight Models table
-    let visible_models: Vec<&EvaluatedModel> = if opts.explain {
-        models.iter().collect()
+    let (visible_models, omitted_too_large): (Vec<&EvaluatedModel>, usize) = if opts.explain {
+        (models.iter().collect(), 0)
     } else {
-        select_curated_models(models)
+        select_curated_models_with_omitted(models)
     };
     let _ = writeln!(
         out,
@@ -325,12 +356,27 @@ pub fn render_terminal_report(
     }
 
     if !opts.explain && visible_models.len() < models.len() {
-        let footer = format!(
-            "Showing {} of {} verified models. Re-run with --explain to show all {} models and Roofline math.",
-            visible_models.len(),
-            models.len(),
-            models.len()
-        );
+        let footer = if omitted_too_large > 0 {
+            let model_word = if omitted_too_large == 1 {
+                "model"
+            } else {
+                "models"
+            };
+            format!(
+                "Showing {} of {} verified models ({} larger Too Large {model_word} omitted). Re-run with --explain to show all {} models and Roofline math.",
+                visible_models.len(),
+                models.len(),
+                omitted_too_large,
+                models.len()
+            )
+        } else {
+            format!(
+                "Showing {} of {} verified models. Re-run with --explain to show all {} models and Roofline math.",
+                visible_models.len(),
+                models.len(),
+                models.len()
+            )
+        };
         let _ = writeln!(out, "  {}", st.dim(&footer));
     }
 

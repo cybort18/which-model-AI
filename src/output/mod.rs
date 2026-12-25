@@ -10,7 +10,9 @@ mod tests {
     use crate::engine::lpr::{LprBaseline, evaluate_system_lpr};
     use crate::engine::roofline::{BYTES_PER_GIB, CalibrationConfig};
     use crate::output::json::{CliJsonReport, JSON_SCHEMA_VERSION};
-    use crate::output::terminal::{render_terminal_report, should_use_color};
+    use crate::output::terminal::{
+        render_terminal_report, select_curated_models, should_use_color,
+    };
     use crate::platform::{
         CpuBenchmarkResult, CpuInfo, GpuAdapterInfo, GpuBenchmarkResult, GpuComputeClass,
         GpuMemoryArchitecture, GpuVendor, MemoryInfo, SystemBenchmarkSnapshot, SystemHardwareInfo,
@@ -229,6 +231,7 @@ mod tests {
         assert!(plain.contains("Qwen2.5-32B-Instruct"));
         assert!(plain.contains("Realtime"));
         assert!(plain.contains("Showing "));
+        assert!(!plain.contains("omitted"));
         assert!(!plain.contains("ROOFLINE METHODOLOGY"));
 
         // Color render emits ANSI codes cleanly
@@ -451,5 +454,91 @@ mod tests {
         raw_val["options"].as_object_mut().unwrap().remove("kv_quant");
         let legacy: CliJsonReport = serde_json::from_value(raw_val).unwrap();
         assert_eq!(legacy.options.kv_quant, "f16");
+    }
+
+    #[test]
+    fn low_memory_curated_summary_caps_and_dims_too_large_while_keeping_slow_red() {
+        use crate::registry::ModelStatus;
+
+        let reg = ModelRegistry::load_embedded().unwrap();
+        let cfg = CalibrationConfig::default();
+
+        // Low-memory, low-bandwidth CPU-only snapshot: fits at least one small model at Slow
+        // (< 6 t/s) while putting most curated anchor models in TooLarge.
+        let mut snap = snap_ryzen_5300u_uma();
+        snap.hardware.gpus.clear();
+        snap.gpu_benches.clear();
+        snap.hardware.memory.avail_phys_bytes = 2_800 * MIB;
+        snap.cpu_bench.ram_bandwidth_gb_s = 6.0;
+        snap.cpu_bench.ram_read_bandwidth_gb_s = Some(6.0);
+        snap.cpu_bench.int8_gops = Some(150.0);
+
+        let mut opts = CliOptions::default();
+        let baseline = LprBaseline::for_workload(opts.quant, opts.context_tokens);
+        let lpr = evaluate_system_lpr(&snap, None, baseline, &cfg);
+        let models = reg.evaluate_all(&snap, None, opts.quant, opts.context_tokens, &cfg);
+
+        // Curated slice keeps <= 2 TooLarge rows (specifically the 2 smallest by memory)
+        // and preserves every fitting model from the curated anchor set.
+        let curated = select_curated_models(&models);
+        let curated_too_large: Vec<_> = curated
+            .iter()
+            .filter(|m| m.status == ModelStatus::TooLarge)
+            .collect();
+        assert_eq!(
+            curated_too_large.len(),
+            2,
+            "expected exactly 2 nearest TooLarge rows on low-memory snapshot"
+        );
+        assert!(
+            curated.iter().any(|m| m.status == ModelStatus::Slow),
+            "expected at least one Slow model in fixture to verify red badge styling"
+        );
+
+        let max_kept_too_large_bytes = curated_too_large
+            .iter()
+            .map(|m| m.evaluation.memory_requirement.total_required_bytes)
+            .max()
+            .unwrap();
+        let plain = render_terminal_report(&opts, &snap, &lpr, &models, &cfg, false);
+        assert_strictly_plain_ascii(&plain);
+        assert_eq!(plain.matches("Too Large").count(), 3); // 2 table rows + 1 footer mention
+        assert!(plain.contains("larger Too Large models omitted). Re-run with --explain to show all 70 models and Roofline math."));
+        assert!(!plain.contains("Llama-3.3-70B-Instruct"));
+        for m in &models {
+            if m.status == ModelStatus::TooLarge
+                && m.evaluation.memory_requirement.total_required_bytes > max_kept_too_large_bytes
+            {
+                assert!(
+                    !curated.iter().any(|c| c.repo_id == m.repo_id),
+                    "larger TooLarge model {} should be omitted from default curated table",
+                    m.repo_id
+                );
+            }
+        }
+
+        // Colorized render: TooLarge is dimmed (SGR 2), NOT red (SGR 31); Slow stays red (SGR 31).
+        let colored = render_terminal_report(&opts, &snap, &lpr, &models, &cfg, true);
+        assert!(colored.contains("\x1b[2mToo Large"));
+        assert!(!colored.contains("\x1b[31mToo Large"));
+        assert!(colored.contains("\x1b[31mSlow "));
+
+        // --explain still lists all 70 models without the curated truncation footer.
+        opts.explain = true;
+        let explained = render_terminal_report(&opts, &snap, &lpr, &models, &cfg, false);
+        assert_strictly_plain_ascii(&explained);
+        assert!(!explained.contains("Showing "));
+        for m in &reg.models {
+            assert!(
+                explained.contains(&m.name),
+                "--explain must list all 70 models (missing {})",
+                m.name
+            );
+        }
+
+        // --json still contains all 70 models at schema_version = "1.0".
+        let payload = CliJsonReport::build(&opts, &snap, &lpr, &models);
+        assert_eq!(payload.schema_version, JSON_SCHEMA_VERSION);
+        assert_eq!(payload.models.len(), 70);
     }
 }
