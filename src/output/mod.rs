@@ -235,7 +235,7 @@ mod tests {
         let colored = render_terminal_report(&opts, &snap, &lpr, &models, &cfg, true);
         assert!(colored.contains("\x1b["));
 
-        // --explain render shows all 26 models and full Roofline formulas + calibration
+        // --explain render shows all 70 models and full Roofline formulas + calibration
         opts.explain = true;
         let explained = render_terminal_report(&opts, &snap, &lpr, &models, &cfg, false);
         assert_strictly_plain_ascii(&explained);
@@ -247,7 +247,7 @@ mod tests {
         for m in &reg.models {
             assert!(
                 explained.contains(&m.name),
-                "--explain must list all 26 models (missing {})",
+                "--explain must list all 70 models (missing {})",
                 m.name
             );
         }
@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn json_schema_v1_round_trips_with_all_26_models() {
+    fn json_schema_v1_round_trips_with_all_70_models() {
         let reg = ModelRegistry::load_embedded().unwrap();
         let cfg = CalibrationConfig::default();
         let snap = snap_rtx_4060_8gb();
@@ -359,7 +359,7 @@ mod tests {
 
         let payload = CliJsonReport::build(&opts, &snap, &lpr, &models);
         assert_eq!(payload.schema_version, JSON_SCHEMA_VERSION);
-        assert_eq!(payload.models.len(), 26);
+        assert_eq!(payload.models.len(), 70);
 
         let json_str = payload.to_json_pretty().expect("serialize CliJsonReport");
         let decoded: CliJsonReport =
@@ -380,7 +380,7 @@ mod tests {
                 .abs()
                 <= 1e-12
         );
-        assert_eq!(decoded.models.len(), 26);
+        assert_eq!(decoded.models.len(), 70);
         for (got, want) in decoded.models.iter().zip(payload.models.iter()) {
             assert_eq!(got.name, want.name);
             assert_eq!(got.repo_id, want.repo_id);

@@ -1,10 +1,11 @@
 //! Embedded primary-source-verified open-weight LLM registry (`data/models.json`) and
 //! batch Roofline evaluation against live hardware benchmark snapshots.
 //!
-//! All 26 flagship open-weight models (1.2B–70.6B) are verified directly against Hugging Face
-//! `config.json` metadata and `docs/research_models_and_math.md` §3.1, including explicit
-//! `head_dim`, Gemma 2/3 Interleaved Sliding-Window Attention (`ISWA`), DeepSeek Multi-head
-//! Latent Attention (`MLA`), Gemma 3 text-only parameter counts, and sparse MoE active counts.
+//! All 70 open-weight models (0.14B–671B across 21 families) are verified directly against
+//! Hugging Face `config.json` metadata and `safetensors` shard headers, including explicit
+//! `head_dim`, Interleaved Sliding-Window Attention (`ISWA`: Gemma 2/3, Olmo 3, EXAONE 4,
+//! Trinity-Mini), Multi-head Latent Attention (`MLA`: DeepSeek-V2-Lite, GLM-4.7-Flash,
+//! DeepSeek-R1), vision/MTP-stripped text-backbone parameter counts, and sparse MoE active counts.
 
 use crate::engine::lpr::{LprTier, ModelEvaluation, evaluate_model};
 use crate::engine::quant::{KvCacheDtype, QuantFormat};
@@ -270,7 +271,7 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn embedded_models_json_is_under_50kb_and_contains_26_valid_models() {
+    fn embedded_models_json_is_under_50kb_and_contains_70_valid_models() {
         assert!(
             EMBEDDED_MODELS_JSON.len() < MAX_REGISTRY_JSON_BYTES,
             "data/models.json is {} bytes (>= 50 KB)",
@@ -278,7 +279,7 @@ mod tests {
         );
 
         let registry = ModelRegistry::load_embedded().expect("parse embedded data/models.json");
-        assert_eq!(registry.models.len(), 26);
+        assert_eq!(registry.models.len(), 70);
 
         let mut seen_repos = HashSet::new();
         for m in &registry.models {
@@ -290,7 +291,7 @@ mod tests {
             assert!(m.num_attention_heads > 0);
             assert!(m.num_kv_heads > 0);
             assert!(m.head_dim > 0);
-            assert!(m.max_context >= 8192);
+            assert!(m.max_context >= 4096);
             assert!(m.vocab_size > 0);
 
             if let KvAttentionConfig::InterleavedSwa {
@@ -314,32 +315,76 @@ mod tests {
     fn registry_fp16_kv_cache_at_4096_matches_primary_source_table() {
         let registry = ModelRegistry::load_embedded().expect("parse embedded data/models.json");
         let expected_mib = [
+            ("HuggingFaceTB/SmolLM2-135M-Instruct", 90.0),
+            ("google/gemma-3-270m-it", 19.5),
+            ("Qwen/Qwen2.5-0.5B-Instruct", 48.0),
+            ("Qwen/Qwen3-0.6B", 448.0),
+            ("sail/Sailor2-1B-Chat", 96.0),
+            ("google/gemma-3-1b-it", 27.0),
             ("meta-llama/Llama-3.2-1B-Instruct", 128.0),
+            ("LGAI-EXAONE/EXAONE-4.0-1.2B", 240.0),
+            ("allenai/OLMo-2-0425-1B-Instruct", 512.0),
             ("Qwen/Qwen2.5-1.5B-Instruct", 112.0),
+            ("HuggingFaceTB/SmolLM2-1.7B-Instruct", 768.0),
+            ("deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B", 112.0),
+            ("Qwen/Qwen3-1.7B", 448.0),
             ("google/gemma-2-2b-it", 416.0),
+            ("HuggingFaceTB/SmolLM3-3B", 288.0),
             ("Qwen/Qwen2.5-3B-Instruct", 144.0),
             ("meta-llama/Llama-3.2-3B-Instruct", 448.0),
+            ("mistralai/Ministral-3-3B-Instruct-2512", 416.0),
+            ("ibm-granite/granite-4.2-3b", 320.0),
             ("microsoft/Phi-4-mini-instruct", 512.0),
             ("google/gemma-3-4b-it", 196.0), // 5 global * 4096 + 29 local * 1024 @ 4 KiB/tok
             ("Qwen/Qwen3-4B", 576.0),
+            ("arcee-ai/AFM-4.5B", 288.0),
+            ("allenai/OLMoE-1B-7B-0125-Instruct", 512.0),
             ("mistralai/Mistral-7B-Instruct-v0.3", 512.0),
-            ("Qwen/Qwen2.5-7B-Instruct", 224.0),
+            ("allenai/Olmo-3-7B-Think", 2048.0),
             ("deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", 224.0),
-            ("meta-llama/Llama-3.1-8B-Instruct", 512.0),
+            ("Qwen/Qwen2.5-7B-Instruct", 224.0),
+            ("Qwen/Qwen2.5-Coder-7B-Instruct", 224.0),
+            ("XiaomiMiMo/MiMo-7B-RL", 576.0),
             ("deepseek-ai/DeepSeek-R1-Distill-Llama-8B", 512.0),
+            ("meta-llama/Llama-3.1-8B-Instruct", 512.0),
+            ("GoToCompany/llama3-8b-cpt-sahabatai-v1-instruct", 512.0),
+            ("swiss-ai/Apertus-8B-Instruct-2509", 512.0),
             ("Qwen/Qwen3-8B", 576.0),
+            ("ByteDance-Seed/Seed-Coder-8B-Reasoning", 512.0),
+            ("sail/Sailor2-8B-Chat", 256.0),
+            ("ibm-granite/granite-4.2-8b", 640.0),
+            ("internlm/internlm3-8b-instruct", 192.0),
             ("google/gemma-2-9b-it", 1344.0),
+            ("zai-org/GLM-4-9B-0414", 160.0),
             ("google/gemma-3-12b-it", 576.0),
+            ("mistralai/Mistral-Nemo-Instruct-2407", 640.0),
+            ("mistralai/Ministral-3-14B-Reasoning-2512", 640.0),
+            ("ServiceNow-AI/Apriel-1.6-15b-Thinker", 768.0),
             ("microsoft/phi-4", 800.0),
-            ("Qwen/Qwen2.5-14B-Instruct", 768.0),
             ("Qwen/Qwen3-14B", 640.0),
+            ("deepseek-ai/DeepSeek-R1-Distill-Qwen-14B", 768.0),
+            ("Qwen/Qwen2.5-14B-Instruct", 768.0),
             ("deepseek-ai/DeepSeek-V2-Lite-Chat", 121.5),
+            ("baidu/ERNIE-4.5-21B-A3B-Thinking", 224.0),
+            ("mistralai/Devstral-Small-2-24B-Instruct-2512", 640.0),
             ("mistralai/Mistral-Small-24B-Instruct-2501", 640.0),
+            ("arcee-ai/Trinity-Mini", 160.0),
             ("google/gemma-3-27b-it", 736.0),
+            ("google/gemma-2-27b-it", 1472.0),
+            ("zai-org/GLM-4.7-Flash", 211.5),
             ("Qwen/Qwen3-30B-A3B", 384.0),
+            ("LGAI-EXAONE/EXAONE-4.0-32B", 1024.0),
+            ("allenai/Olmo-3.1-32B-Think", 1024.0),
             ("Qwen/Qwen2.5-32B-Instruct", 1024.0),
+            ("Qwen/QwQ-32B", 1024.0),
+            ("ByteDance-Seed/Seed-OSS-36B-Instruct", 1024.0),
             ("mistralai/Mixtral-8x7B-Instruct-v0.1", 512.0),
             ("meta-llama/Llama-3.3-70B-Instruct", 1280.0),
+            ("Qwen/Qwen2.5-72B-Instruct", 1280.0),
+            ("tencent/Hunyuan-A13B-Instruct", 512.0),
+            ("zai-org/GLM-4.5-Air", 736.0),
+            ("Qwen/Qwen3-235B-A22B-Instruct-2507", 752.0),
+            ("deepseek-ai/DeepSeek-R1", 274.5),
         ];
 
         assert_eq!(expected_mib.len(), registry.models.len());

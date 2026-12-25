@@ -1,5 +1,5 @@
 //! `which-model-ai` CLI entry point: live hardware discovery, STREAM + SIMD/DX12 micro-benchmarks,
-//! LPR v1.0 Roofline rating, 26-model compatibility matrix, and plain-English terminal or JSON output.
+//! LPR v1.0 Roofline rating, 70-model compatibility matrix, and plain-English terminal or JSON output.
 
 use which_model_ai::cli::{CliAction, DeviceSelection, help_text, parse_args, version_text};
 use which_model_ai::engine::lpr::{LprBaseline, evaluate_system_lpr};

@@ -18,8 +18,9 @@ use std::fmt::Write as _;
 use std::io::IsTerminal;
 
 /// Canonical anchor repos included in the default curated model table so every hardware class
-/// sees representative models from 1.2B through 70.6B across Dense, MoE, ISWA, and MLA families.
+/// sees representative models from 0.5B through 70.6B across Dense, MoE, ISWA, and MLA families.
 const CURATED_ANCHOR_REPOS: &[&str] = &[
+    "Qwen/Qwen2.5-0.5B-Instruct",
     "meta-llama/Llama-3.2-1B-Instruct",
     "Qwen/Qwen2.5-3B-Instruct",
     "google/gemma-3-4b-it",
@@ -29,6 +30,7 @@ const CURATED_ANCHOR_REPOS: &[&str] = &[
     "Qwen/Qwen2.5-14B-Instruct",
     "deepseek-ai/DeepSeek-V2-Lite-Chat",
     "mistralai/Mistral-Small-24B-Instruct-2501",
+    "zai-org/GLM-4.7-Flash",
     "Qwen/Qwen3-30B-A3B",
     "Qwen/Qwen2.5-32B-Instruct",
     "meta-llama/Llama-3.3-70B-Instruct",

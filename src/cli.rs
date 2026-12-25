@@ -241,7 +241,7 @@ OPTIONS:
     --quick              Fast screening benchmark (~2 s sustained CPU, ~0.8 s GPU)
     --soak               Extended thermal soak benchmark (~45 s CPU, ~15 s GPU)
     --device <TARGET>    Target device: auto, cpu, or 0-based GPU index (default: auto)
-    --explain            Show all 26 verified models, Roofline formulas, and calibration math
+    --explain            Show all 70 verified models, Roofline formulas, and calibration math
     --json               Emit machine-readable v1.0 JSON report to stdout
     --no-color           Disable ANSI terminal colors (also honors NO_COLOR env var)
     -h, --help           Print help and exit

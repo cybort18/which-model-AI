@@ -18,7 +18,7 @@
   <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Binary size ~3.1 MiB" src="https://img.shields.io/badge/binary-~3.1%20MiB-2ea44f?style=flat-square" /></a>
 </p>
 
-`which-model-ai` is a zero-bloat, single-binary Rust CLI that actively benchmarks your CPU, RAM, and GPU on Windows to tell you which local LLMs will run well on your machine and why. It feeds live cache-bypassing STREAM memory bandwidth and SIMD/DX12 compute probes into a Roofline model covering 26 verified open-weight models (1.2B to 70.6B).
+`which-model-ai` is a zero-bloat, single-binary Rust CLI that actively benchmarks your CPU, RAM, and GPU on Windows to tell you which local LLMs will run well on your machine and why. It feeds live cache-bypassing STREAM memory bandwidth and SIMD/DX12 compute probes into a Roofline model covering 70 verified open-weight models (0.14B to 671B across 21 families; released `v0.1.1` binary ships 26 models).
 
 - **Live probes, not lookup tables:** Measures real sustained RAM/VRAM bandwidth, SIMD FP32/INT8 throughput, DX12 compute, and thermal stability (`tau`) directly on your machine.
 - **Zero footprint, zero external DLLs:** Single `~3.1 MiB` (`~3.2 MB` decimal) userspace executable using Windows' inbox FXC shader compiler (`d3dcompiler_47.dll`) with no model downloads or installer.
@@ -153,7 +153,7 @@ Your headline rating (`LPR-X.XB`) is the largest dense model (in billions of par
 | `--standard` | default | Standard sustained benchmark (~6 s CPU, ~2.5 s GPU; default when omitted). |
 | `--soak` | off | Extended thermal soak benchmark (~45 s CPU, ~15 s GPU). Mutually exclusive with `--quick`/`--standard`. |
 | `--device <TARGET>` | `auto` | Execution target: `auto`, `cpu`, or 0-based GPU index. |
-| `--explain` | off | Show all 26 verified models, Roofline formulas, active coefficients, and 3-axis breakdown. |
+| `--explain` | off | Show all 70 verified models (`26` in `v0.1.1`), Roofline formulas, active coefficients, and 3-axis breakdown. |
 | `--json` | off | Emit stable `schema_version = "1.0"` JSON report to stdout. |
 | `--no-color` | off | Disable ANSI colors (also honors the `NO_COLOR` environment variable and non-TTY pipes). |
 | `-h`, `--help` | - | Print usage and exit (`0`). |

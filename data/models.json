@@ -1,7 +1,123 @@
 {
   "schema_version": "1.0",
-  "verified_date": "2026-12-15",
+  "verified_date": "2026-12-25",
   "models": [
+    {
+      "name": "SmolLM2-135M-Instruct",
+      "repo_id": "HuggingFaceTB/SmolLM2-135M-Instruct",
+      "family": "SmolLM",
+      "architecture": "Dense",
+      "total_params_b": 0.135,
+      "active_params_b": 0.135,
+      "num_layers": 30,
+      "num_attention_heads": 9,
+      "num_kv_heads": 3,
+      "head_dim": 64,
+      "max_context": 8192,
+      "vocab_size": 49152,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Gemma-3-270M-IT",
+      "repo_id": "google/gemma-3-270m-it",
+      "config_mirror": "unsloth/gemma-3-270m-it",
+      "family": "Gemma",
+      "architecture": "Dense",
+      "total_params_b": 0.268,
+      "active_params_b": 0.268,
+      "num_layers": 18,
+      "num_attention_heads": 4,
+      "num_kv_heads": 1,
+      "head_dim": 256,
+      "max_context": 32768,
+      "vocab_size": 262144,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "interleaved_swa",
+        "global_layers": 3,
+        "local_layers": 15,
+        "sliding_window": 512
+      }
+    },
+    {
+      "name": "Qwen2.5-0.5B-Instruct",
+      "repo_id": "Qwen/Qwen2.5-0.5B-Instruct",
+      "family": "Qwen",
+      "architecture": "Dense",
+      "total_params_b": 0.494,
+      "active_params_b": 0.494,
+      "num_layers": 24,
+      "num_attention_heads": 14,
+      "num_kv_heads": 2,
+      "head_dim": 64,
+      "max_context": 32768,
+      "vocab_size": 151936,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Qwen3-0.6B",
+      "repo_id": "Qwen/Qwen3-0.6B",
+      "family": "Qwen",
+      "architecture": "Dense",
+      "total_params_b": 0.752,
+      "active_params_b": 0.752,
+      "num_layers": 28,
+      "num_attention_heads": 16,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 40960,
+      "vocab_size": 151936,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Sailor2-1B-Chat",
+      "repo_id": "sail/Sailor2-1B-Chat",
+      "family": "Sailor2",
+      "architecture": "Dense",
+      "total_params_b": 0.988,
+      "active_params_b": 0.988,
+      "num_layers": 48,
+      "num_attention_heads": 14,
+      "num_kv_heads": 2,
+      "head_dim": 64,
+      "max_context": 4096,
+      "vocab_size": 151936,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Gemma-3-1B-IT",
+      "repo_id": "google/gemma-3-1b-it",
+      "config_mirror": "unsloth/gemma-3-1b-it",
+      "family": "Gemma",
+      "architecture": "Dense",
+      "total_params_b": 1.0,
+      "active_params_b": 1.0,
+      "num_layers": 26,
+      "num_attention_heads": 4,
+      "num_kv_heads": 1,
+      "head_dim": 256,
+      "max_context": 32768,
+      "vocab_size": 262144,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "interleaved_swa",
+        "global_layers": 4,
+        "local_layers": 22,
+        "sliding_window": 512
+      }
+    },
     {
       "name": "Llama-3.2-1B-Instruct",
       "repo_id": "meta-llama/Llama-3.2-1B-Instruct",
@@ -22,6 +138,42 @@
       }
     },
     {
+      "name": "EXAONE-4.0-1.2B",
+      "repo_id": "LGAI-EXAONE/EXAONE-4.0-1.2B",
+      "family": "EXAONE",
+      "architecture": "Dense",
+      "total_params_b": 1.279,
+      "active_params_b": 1.279,
+      "num_layers": 30,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 64,
+      "max_context": 65536,
+      "vocab_size": 102400,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "OLMo-2-0425-1B-Instruct",
+      "repo_id": "allenai/OLMo-2-0425-1B-Instruct",
+      "family": "OLMo",
+      "architecture": "Dense",
+      "total_params_b": 1.485,
+      "active_params_b": 1.485,
+      "num_layers": 16,
+      "num_attention_heads": 16,
+      "num_kv_heads": 16,
+      "head_dim": 128,
+      "max_context": 4096,
+      "vocab_size": 100352,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
       "name": "Qwen2.5-1.5B-Instruct",
       "repo_id": "Qwen/Qwen2.5-1.5B-Instruct",
       "family": "Qwen",
@@ -33,6 +185,60 @@
       "num_kv_heads": 2,
       "head_dim": 128,
       "max_context": 32768,
+      "vocab_size": 151936,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "SmolLM2-1.7B-Instruct",
+      "repo_id": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+      "family": "SmolLM",
+      "architecture": "Dense",
+      "total_params_b": 1.711,
+      "active_params_b": 1.711,
+      "num_layers": 24,
+      "num_attention_heads": 32,
+      "num_kv_heads": 32,
+      "head_dim": 64,
+      "max_context": 8192,
+      "vocab_size": 49152,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "DeepSeek-R1-Distill-Qwen-1.5B",
+      "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+      "family": "DeepSeek",
+      "architecture": "Dense",
+      "total_params_b": 1.777,
+      "active_params_b": 1.777,
+      "num_layers": 28,
+      "num_attention_heads": 12,
+      "num_kv_heads": 2,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 151936,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Qwen3-1.7B",
+      "repo_id": "Qwen/Qwen3-1.7B",
+      "family": "Qwen",
+      "architecture": "Dense",
+      "total_params_b": 2.032,
+      "active_params_b": 2.032,
+      "num_layers": 28,
+      "num_attention_heads": 16,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 40960,
       "vocab_size": 151936,
       "tied_embeddings": true,
       "kv_attention": {
@@ -59,6 +265,24 @@
         "global_layers": 13,
         "local_layers": 13,
         "sliding_window": 4096
+      }
+    },
+    {
+      "name": "SmolLM3-3B",
+      "repo_id": "HuggingFaceTB/SmolLM3-3B",
+      "family": "SmolLM",
+      "architecture": "Dense",
+      "total_params_b": 3.075,
+      "active_params_b": 3.075,
+      "num_layers": 36,
+      "num_attention_heads": 16,
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "max_context": 65536,
+      "vocab_size": 128256,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
       }
     },
     {
@@ -94,6 +318,42 @@
       "max_context": 131072,
       "vocab_size": 128256,
       "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Ministral-3-3B-Instruct-2512",
+      "repo_id": "mistralai/Ministral-3-3B-Instruct-2512",
+      "family": "Mistral",
+      "architecture": "Dense",
+      "total_params_b": 3.429,
+      "active_params_b": 3.429,
+      "num_layers": 26,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 262144,
+      "vocab_size": 131072,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Granite-4.2-3B",
+      "repo_id": "ibm-granite/granite-4.2-3b",
+      "family": "Granite",
+      "architecture": "Dense",
+      "total_params_b": 3.66,
+      "active_params_b": 3.66,
+      "num_layers": 40,
+      "num_attention_heads": 40,
+      "num_kv_heads": 8,
+      "head_dim": 64,
+      "max_context": 131072,
+      "vocab_size": 100352,
+      "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
       }
@@ -157,6 +417,42 @@
       }
     },
     {
+      "name": "AFM-4.5B",
+      "repo_id": "arcee-ai/AFM-4.5B",
+      "family": "Arcee",
+      "architecture": "Dense",
+      "total_params_b": 4.619,
+      "active_params_b": 4.619,
+      "num_layers": 36,
+      "num_attention_heads": 20,
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "max_context": 65536,
+      "vocab_size": 128005,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "OLMoE-1B-7B-0125-Instruct",
+      "repo_id": "allenai/OLMoE-1B-7B-0125-Instruct",
+      "family": "OLMo",
+      "architecture": "MoE",
+      "total_params_b": 6.919,
+      "active_params_b": 1.3,
+      "num_layers": 16,
+      "num_attention_heads": 16,
+      "num_kv_heads": 16,
+      "head_dim": 128,
+      "max_context": 4096,
+      "vocab_size": 50304,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
       "name": "Mistral-7B-Instruct-v0.3",
       "repo_id": "mistralai/Mistral-7B-Instruct-v0.3",
       "family": "Mistral",
@@ -169,6 +465,45 @@
       "head_dim": 128,
       "max_context": 32768,
       "vocab_size": 32768,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Olmo-3-7B-Think",
+      "repo_id": "allenai/Olmo-3-7B-Think",
+      "family": "OLMo",
+      "architecture": "Dense",
+      "total_params_b": 7.298,
+      "active_params_b": 7.298,
+      "num_layers": 32,
+      "num_attention_heads": 32,
+      "num_kv_heads": 32,
+      "head_dim": 128,
+      "max_context": 65536,
+      "vocab_size": 100278,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "interleaved_swa",
+        "global_layers": 8,
+        "local_layers": 24,
+        "sliding_window": 4096
+      }
+    },
+    {
+      "name": "DeepSeek-R1-Distill-Qwen-7B",
+      "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
+      "family": "DeepSeek",
+      "architecture": "Dense",
+      "total_params_b": 7.616,
+      "active_params_b": 7.616,
+      "num_layers": 28,
+      "num_attention_heads": 28,
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 152064,
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
@@ -193,9 +528,9 @@
       }
     },
     {
-      "name": "DeepSeek-R1-Distill-Qwen-7B",
-      "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
-      "family": "DeepSeek",
+      "name": "Qwen2.5-Coder-7B-Instruct",
+      "repo_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+      "family": "Qwen",
       "architecture": "Dense",
       "total_params_b": 7.616,
       "active_params_b": 7.616,
@@ -203,8 +538,44 @@
       "num_attention_heads": 28,
       "num_kv_heads": 4,
       "head_dim": 128,
-      "max_context": 131072,
+      "max_context": 32768,
       "vocab_size": 152064,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "MiMo-7B-RL",
+      "repo_id": "XiaomiMiMo/MiMo-7B-RL",
+      "family": "MiMo",
+      "architecture": "Dense",
+      "total_params_b": 7.833,
+      "active_params_b": 7.833,
+      "num_layers": 36,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 32768,
+      "vocab_size": 151680,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "DeepSeek-R1-Distill-Llama-8B",
+      "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
+      "family": "DeepSeek",
+      "architecture": "Dense",
+      "total_params_b": 8.03,
+      "active_params_b": 8.03,
+      "num_layers": 32,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 128256,
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
@@ -230,9 +601,9 @@
       }
     },
     {
-      "name": "DeepSeek-R1-Distill-Llama-8B",
-      "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
-      "family": "DeepSeek",
+      "name": "Sahabat-AI-Llama3-8B-IT",
+      "repo_id": "GoToCompany/llama3-8b-cpt-sahabatai-v1-instruct",
+      "family": "Sahabat-AI",
       "architecture": "Dense",
       "total_params_b": 8.03,
       "active_params_b": 8.03,
@@ -240,8 +611,26 @@
       "num_attention_heads": 32,
       "num_kv_heads": 8,
       "head_dim": 128,
-      "max_context": 131072,
+      "max_context": 8192,
       "vocab_size": 128256,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Apertus-8B-Instruct-2509",
+      "repo_id": "swiss-ai/Apertus-8B-Instruct-2509",
+      "family": "Apertus",
+      "architecture": "Dense",
+      "total_params_b": 8.053,
+      "active_params_b": 8.053,
+      "num_layers": 32,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 65536,
+      "vocab_size": 131072,
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
@@ -260,6 +649,78 @@
       "head_dim": 128,
       "max_context": 40960,
       "vocab_size": 151936,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Seed-Coder-8B-Reasoning",
+      "repo_id": "ByteDance-Seed/Seed-Coder-8B-Reasoning",
+      "family": "Seed",
+      "architecture": "Dense",
+      "total_params_b": 8.25,
+      "active_params_b": 8.25,
+      "num_layers": 32,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 65536,
+      "vocab_size": 155136,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Sailor2-8B-Chat",
+      "repo_id": "sail/Sailor2-8B-Chat",
+      "family": "Sailor2",
+      "architecture": "Dense",
+      "total_params_b": 8.547,
+      "active_params_b": 8.547,
+      "num_layers": 32,
+      "num_attention_heads": 28,
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "max_context": 4096,
+      "vocab_size": 151936,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Granite-4.2-8B",
+      "repo_id": "ibm-granite/granite-4.2-8b",
+      "family": "Granite",
+      "architecture": "Dense",
+      "total_params_b": 8.792,
+      "active_params_b": 8.792,
+      "num_layers": 40,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 100352,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "InternLM3-8B-Instruct",
+      "repo_id": "internlm/internlm3-8b-instruct",
+      "family": "InternLM",
+      "architecture": "Dense",
+      "total_params_b": 8.804,
+      "active_params_b": 8.804,
+      "num_layers": 48,
+      "num_attention_heads": 32,
+      "num_kv_heads": 2,
+      "head_dim": 128,
+      "max_context": 32768,
+      "vocab_size": 128512,
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
@@ -288,6 +749,24 @@
       }
     },
     {
+      "name": "GLM-4-9B-0414",
+      "repo_id": "zai-org/GLM-4-9B-0414",
+      "family": "GLM",
+      "architecture": "Dense",
+      "total_params_b": 9.4,
+      "active_params_b": 9.4,
+      "num_layers": 40,
+      "num_attention_heads": 32,
+      "num_kv_heads": 2,
+      "head_dim": 128,
+      "max_context": 32768,
+      "vocab_size": 151552,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
       "name": "Gemma-3-12B-IT",
       "repo_id": "google/gemma-3-12b-it",
       "config_mirror": "unsloth/gemma-3-12b-it",
@@ -310,6 +789,60 @@
       }
     },
     {
+      "name": "Mistral-Nemo-Instruct-2407",
+      "repo_id": "mistralai/Mistral-Nemo-Instruct-2407",
+      "family": "Mistral",
+      "architecture": "Dense",
+      "total_params_b": 12.248,
+      "active_params_b": 12.248,
+      "num_layers": 40,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 131072,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Ministral-3-14B-Reasoning-2512",
+      "repo_id": "mistralai/Ministral-3-14B-Reasoning-2512",
+      "family": "Mistral",
+      "architecture": "Dense",
+      "total_params_b": 13.506,
+      "active_params_b": 13.506,
+      "num_layers": 40,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 262144,
+      "vocab_size": 131072,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Apriel-1.6-15B-Thinker",
+      "repo_id": "ServiceNow-AI/Apriel-1.6-15b-Thinker",
+      "family": "Apriel",
+      "architecture": "Dense",
+      "total_params_b": 14.429,
+      "active_params_b": 14.429,
+      "num_layers": 48,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 262400,
+      "vocab_size": 131072,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
       "name": "Phi-4",
       "repo_id": "microsoft/phi-4",
       "family": "Phi",
@@ -328,24 +861,6 @@
       }
     },
     {
-      "name": "Qwen2.5-14B-Instruct",
-      "repo_id": "Qwen/Qwen2.5-14B-Instruct",
-      "family": "Qwen",
-      "architecture": "Dense",
-      "total_params_b": 14.77,
-      "active_params_b": 14.77,
-      "num_layers": 48,
-      "num_attention_heads": 40,
-      "num_kv_heads": 8,
-      "head_dim": 128,
-      "max_context": 32768,
-      "vocab_size": 152064,
-      "tied_embeddings": false,
-      "kv_attention": {
-        "kind": "standard_gqa"
-      }
-    },
-    {
       "name": "Qwen3-14B",
       "repo_id": "Qwen/Qwen3-14B",
       "family": "Qwen",
@@ -358,6 +873,42 @@
       "head_dim": 128,
       "max_context": 40960,
       "vocab_size": 151936,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "DeepSeek-R1-Distill-Qwen-14B",
+      "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
+      "family": "DeepSeek",
+      "architecture": "Dense",
+      "total_params_b": 14.77,
+      "active_params_b": 14.77,
+      "num_layers": 48,
+      "num_attention_heads": 40,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 152064,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Qwen2.5-14B-Instruct",
+      "repo_id": "Qwen/Qwen2.5-14B-Instruct",
+      "family": "Qwen",
+      "architecture": "Dense",
+      "total_params_b": 14.77,
+      "active_params_b": 14.77,
+      "num_layers": 48,
+      "num_attention_heads": 40,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 32768,
+      "vocab_size": 152064,
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
@@ -384,6 +935,42 @@
       }
     },
     {
+      "name": "ERNIE-4.5-21B-A3B-Thinking",
+      "repo_id": "baidu/ERNIE-4.5-21B-A3B-Thinking",
+      "family": "ERNIE",
+      "architecture": "MoE",
+      "total_params_b": 21.825,
+      "active_params_b": 3.0,
+      "num_layers": 28,
+      "num_attention_heads": 20,
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 103424,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Devstral-Small-2-24B-Instruct",
+      "repo_id": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+      "family": "Mistral",
+      "architecture": "Dense",
+      "total_params_b": 23.572,
+      "active_params_b": 23.572,
+      "num_layers": 40,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 393216,
+      "vocab_size": 131072,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
       "name": "Mistral-Small-24B-Instruct-2501",
       "repo_id": "mistralai/Mistral-Small-24B-Instruct-2501",
       "family": "Mistral",
@@ -399,6 +986,27 @@
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Trinity-Mini-26B-A3B",
+      "repo_id": "arcee-ai/Trinity-Mini",
+      "family": "Arcee",
+      "architecture": "MoE",
+      "total_params_b": 26.124,
+      "active_params_b": 3.0,
+      "num_layers": 32,
+      "num_attention_heads": 32,
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 200192,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "interleaved_swa",
+        "global_layers": 8,
+        "local_layers": 24,
+        "sliding_window": 2048
       }
     },
     {
@@ -424,6 +1032,48 @@
       }
     },
     {
+      "name": "Gemma-2-27B-IT",
+      "repo_id": "google/gemma-2-27b-it",
+      "config_mirror": "unsloth/gemma-2-27b-it",
+      "family": "Gemma",
+      "architecture": "Dense",
+      "total_params_b": 27.227,
+      "active_params_b": 27.227,
+      "num_layers": 46,
+      "num_attention_heads": 32,
+      "num_kv_heads": 16,
+      "head_dim": 128,
+      "max_context": 8192,
+      "vocab_size": 256000,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "interleaved_swa",
+        "global_layers": 23,
+        "local_layers": 23,
+        "sliding_window": 4096
+      }
+    },
+    {
+      "name": "GLM-4.7-Flash-30B-A3B",
+      "repo_id": "zai-org/GLM-4.7-Flash",
+      "family": "GLM",
+      "architecture": "MoE",
+      "total_params_b": 29.943,
+      "active_params_b": 3.0,
+      "num_layers": 47,
+      "num_attention_heads": 20,
+      "num_kv_heads": 20,
+      "head_dim": 102,
+      "max_context": 202752,
+      "vocab_size": 154880,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "mla",
+        "kv_lora_rank": 512,
+        "qk_rope_head_dim": 64
+      }
+    },
+    {
       "name": "Qwen3-30B-A3B",
       "repo_id": "Qwen/Qwen3-30B-A3B",
       "family": "Qwen",
@@ -442,6 +1092,48 @@
       }
     },
     {
+      "name": "EXAONE-4.0-32B",
+      "repo_id": "LGAI-EXAONE/EXAONE-4.0-32B",
+      "family": "EXAONE",
+      "architecture": "Dense",
+      "total_params_b": 32.003,
+      "active_params_b": 32.003,
+      "num_layers": 64,
+      "num_attention_heads": 40,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 102400,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "interleaved_swa",
+        "global_layers": 16,
+        "local_layers": 48,
+        "sliding_window": 4096
+      }
+    },
+    {
+      "name": "Olmo-3.1-32B-Think",
+      "repo_id": "allenai/Olmo-3.1-32B-Think",
+      "family": "OLMo",
+      "architecture": "Dense",
+      "total_params_b": 32.234,
+      "active_params_b": 32.234,
+      "num_layers": 64,
+      "num_attention_heads": 40,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 65536,
+      "vocab_size": 100278,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "interleaved_swa",
+        "global_layers": 16,
+        "local_layers": 48,
+        "sliding_window": 4096
+      }
+    },
+    {
       "name": "Qwen2.5-32B-Instruct",
       "repo_id": "Qwen/Qwen2.5-32B-Instruct",
       "family": "Qwen",
@@ -454,6 +1146,42 @@
       "head_dim": 128,
       "max_context": 32768,
       "vocab_size": 152064,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "QwQ-32B",
+      "repo_id": "Qwen/QwQ-32B",
+      "family": "Qwen",
+      "architecture": "Dense",
+      "total_params_b": 32.764,
+      "active_params_b": 32.764,
+      "num_layers": 64,
+      "num_attention_heads": 40,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 40960,
+      "vocab_size": 152064,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Seed-OSS-36B-Instruct",
+      "repo_id": "ByteDance-Seed/Seed-OSS-36B-Instruct",
+      "family": "Seed",
+      "architecture": "Dense",
+      "total_params_b": 36.151,
+      "active_params_b": 36.151,
+      "num_layers": 64,
+      "num_attention_heads": 80,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 524288,
+      "vocab_size": 155136,
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
@@ -494,6 +1222,98 @@
       "tied_embeddings": false,
       "kv_attention": {
         "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Qwen2.5-72B-Instruct",
+      "repo_id": "Qwen/Qwen2.5-72B-Instruct",
+      "family": "Qwen",
+      "architecture": "Dense",
+      "total_params_b": 72.706,
+      "active_params_b": 72.706,
+      "num_layers": 80,
+      "num_attention_heads": 64,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 32768,
+      "vocab_size": 152064,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Hunyuan-A13B-Instruct",
+      "repo_id": "tencent/Hunyuan-A13B-Instruct",
+      "family": "Hunyuan",
+      "architecture": "MoE",
+      "total_params_b": 80.393,
+      "active_params_b": 13.0,
+      "num_layers": 32,
+      "num_attention_heads": 32,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 32768,
+      "vocab_size": 128167,
+      "tied_embeddings": true,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "GLM-4.5-Air-106B-A12B",
+      "repo_id": "zai-org/GLM-4.5-Air",
+      "family": "GLM",
+      "architecture": "MoE",
+      "total_params_b": 106.852,
+      "active_params_b": 12.0,
+      "num_layers": 46,
+      "num_attention_heads": 96,
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "max_context": 131072,
+      "vocab_size": 151552,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "Qwen3-235B-A22B-Instruct-2507",
+      "repo_id": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "family": "Qwen",
+      "architecture": "MoE",
+      "total_params_b": 235.094,
+      "active_params_b": 22.0,
+      "num_layers": 94,
+      "num_attention_heads": 64,
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "max_context": 262144,
+      "vocab_size": 151936,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "standard_gqa"
+      }
+    },
+    {
+      "name": "DeepSeek-R1-671B-A37B",
+      "repo_id": "deepseek-ai/DeepSeek-R1",
+      "family": "DeepSeek",
+      "architecture": "MoE",
+      "total_params_b": 671.026,
+      "active_params_b": 37.0,
+      "num_layers": 61,
+      "num_attention_heads": 128,
+      "num_kv_heads": 128,
+      "head_dim": 56,
+      "max_context": 163840,
+      "vocab_size": 129280,
+      "tied_embeddings": false,
+      "kv_attention": {
+        "kind": "mla",
+        "kv_lora_rank": 512,
+        "qk_rope_head_dim": 64
       }
     }
   ]

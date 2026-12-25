@@ -23,12 +23,20 @@ from typing import Any
 MAX_REGISTRY_BYTES = 50 * 1024
 USER_AGENT = "which-model-ai-sync/0.1"
 
-# Models whose HF safetensors.total includes a multimodal vision encoder (e.g. SigLIP ~0.42B)
-# that llama.cpp strips into a separate mmproj file; keep verified text-only parameter counts.
+# Models whose HF safetensors.total includes non-backbone weights (multimodal vision encoders
+# stripped into mmproj, or Multi-Token Prediction layers not loaded by standard llama.cpp).
+# Keep exact verified text-backbone parameter counts measured from safetensors shard headers.
 TEXT_ONLY_PARAM_REPOS = {
     "google/gemma-3-4b-it",
     "google/gemma-3-12b-it",
     "google/gemma-3-27b-it",
+    "mistralai/Ministral-3-3B-Instruct-2512",
+    "mistralai/Ministral-3-14B-Reasoning-2512",
+    "mistralai/Devstral-Small-2-24B-Instruct-2512",
+    "ServiceNow-AI/Apriel-1.6-15b-Thinker",
+    "zai-org/GLM-4.7-Flash",
+    "zai-org/GLM-4.5-Air",
+    "deepseek-ai/DeepSeek-R1",
 }
 
 
@@ -53,8 +61,8 @@ def extract_text_config(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def derive_kv_attention(entry: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
-    num_layers = int(cfg["num_hidden_layers"])
-    if "kv_lora_rank" in cfg and "qk_rope_head_dim" in cfg:
+    num_layers = int(cfg.get("num_hidden_layers") or cfg["num_layers"])
+    if cfg.get("kv_lora_rank") and cfg.get("qk_rope_head_dim"):
         return {
             "kind": "mla",
             "kv_lora_rank": int(cfg["kv_lora_rank"]),
@@ -62,6 +70,21 @@ def derive_kv_attention(entry: dict[str, Any], cfg: dict[str, Any]) -> dict[str,
         }
 
     sliding_window = cfg.get("sliding_window")
+    layer_types = cfg.get("layer_types")
+    if isinstance(layer_types, list) and sliding_window:
+        has_sliding = "sliding_attention" in layer_types
+        has_full = "full_attention" in layer_types
+        if has_sliding and has_full and len(layer_types) == num_layers:
+            global_layers = sum(1 for lt in layer_types if lt == "full_attention")
+            local_layers = sum(1 for lt in layer_types if lt == "sliding_attention")
+            if global_layers + local_layers == num_layers:
+                return {
+                    "kind": "interleaved_swa",
+                    "global_layers": global_layers,
+                    "local_layers": local_layers,
+                    "sliding_window": int(sliding_window),
+                }
+
     model_type = str(cfg.get("model_type", "")).lower()
     if sliding_window and ("gemma3" in model_type or cfg.get("sliding_window_pattern") == 6):
         pattern = int(cfg.get("sliding_window_pattern", 6))
@@ -158,13 +181,18 @@ def fetch_entry_from_hf(entry: dict[str, Any], timeout: float) -> tuple[dict[str
             if entry["architecture"] == "Dense":
                 updated["active_params_b"] = remote_b
 
-    num_layers = int(cfg["num_hidden_layers"])
+    num_layers = int(cfg.get("num_hidden_layers") or cfg["num_layers"])
     num_heads = int(cfg["num_attention_heads"])
     num_kv_heads = int(cfg.get("num_key_value_heads", num_heads))
     head_dim = int(cfg.get("head_dim") or (int(cfg["hidden_size"]) // num_heads))
     max_ctx = int(cfg.get("max_position_embeddings", entry["max_context"]))
     vocab_size = int(cfg.get("vocab_size", raw_cfg.get("vocab_size", entry["vocab_size"])))
-    tied = bool(cfg.get("tie_word_embeddings", raw_cfg.get("tie_word_embeddings", entry["tied_embeddings"])))
+    if "tie_word_embeddings" in cfg and cfg["tie_word_embeddings"] is not None:
+        tied = bool(cfg["tie_word_embeddings"])
+    elif "tie_word_embeddings" in raw_cfg and raw_cfg["tie_word_embeddings"] is not None:
+        tied = bool(raw_cfg["tie_word_embeddings"])
+    else:
+        tied = bool(entry["tied_embeddings"])
     kv_attention = derive_kv_attention(entry, cfg)
 
     checks = [
