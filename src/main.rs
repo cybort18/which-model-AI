@@ -41,6 +41,17 @@ fn main() {
     {
         use which_model_ai::platform::windows::WindowsPlatform;
 
+        let cfg = match &opts.calibration_path {
+            Some(path) => match CalibrationConfig::from_json_file(path) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(2);
+                }
+            },
+            None => CalibrationConfig::default(),
+        };
+
         let platform = WindowsPlatform::new();
         let hardware = match platform.probe_system() {
             Ok(hw) => hw,
@@ -50,18 +61,22 @@ fn main() {
             }
         };
 
-        let selected_gpu_idx = match opts.device {
-            DeviceSelection::CpuOnly => None,
-            DeviceSelection::Auto => hardware.preferred_gpu_index(),
-            DeviceSelection::GpuIndex(idx) => {
-                if idx >= hardware.gpus.len() {
-                    eprintln!(
-                        "Error: --device {idx} out of range ({} hardware GPU(s) detected)",
-                        hardware.gpus.len()
-                    );
-                    std::process::exit(2);
+        let gpu_indices: Vec<usize> = if opts.all_gpus {
+            (0..hardware.gpus.len()).collect()
+        } else {
+            match opts.device {
+                DeviceSelection::CpuOnly => Vec::new(),
+                DeviceSelection::Auto => hardware.preferred_gpu_index().into_iter().collect(),
+                DeviceSelection::GpuIndex(idx) => {
+                    if idx >= hardware.gpus.len() {
+                        eprintln!(
+                            "Error: --device {idx} out of range ({} hardware GPU(s) detected)",
+                            hardware.gpus.len()
+                        );
+                        std::process::exit(2);
+                    }
+                    vec![idx]
                 }
-                Some(idx)
             }
         };
 
@@ -75,33 +90,33 @@ fn main() {
         };
 
         let mut gpu_benches = Vec::new();
-        let mut gpu_fallback_note: Option<String> = None;
-        if let Some(gpu_idx) = selected_gpu_idx {
-            let gpu_cfg = GpuBenchConfig::for_mode(opts.mode);
+        let mut gpu_fallback_notes: Vec<String> = Vec::new();
+        let gpu_cfg = GpuBenchConfig::for_mode(opts.mode);
+        for &gpu_idx in &gpu_indices {
             let adapter = &hardware.gpus[gpu_idx];
             match platform.benchmark_gpu(adapter, &gpu_cfg) {
                 Ok(res) => gpu_benches.push(res),
                 Err(e) => {
-                    gpu_fallback_note = Some(format!(
-                        "GPU benchmark unavailable on '{}' ({e}); degrading cleanly to CPU-only mode.",
+                    gpu_fallback_notes.push(format!(
+                        "GPU benchmark unavailable on '{}' ({e}); skipping GPU adapter.",
                         adapter.name
                     ));
                 }
             }
         }
 
-        let eval_gpu_idx = if gpu_benches.is_empty() {
-            None
-        } else {
-            selected_gpu_idx
-        };
-
         let snapshot = SystemBenchmarkSnapshot {
             hardware,
             cpu_bench,
             gpu_benches,
         };
-        let cfg = CalibrationConfig::default();
+        let eval_gpu_idx = if opts.all_gpus {
+            snapshot.preferred_benchmarked_gpu().map(|(i, _, _)| i)
+        } else if snapshot.gpu_benches.is_empty() {
+            None
+        } else {
+            gpu_indices.first().copied()
+        };
         let prompt_tokens = opts.effective_prompt_tokens();
         let baseline = LprBaseline::for_workload_with_options(
             opts.quant,
@@ -110,7 +125,7 @@ fn main() {
             prompt_tokens,
         );
         let lpr_report = evaluate_system_lpr(&snapshot, eval_gpu_idx, baseline, &cfg);
-        let evaluated_models = registry.evaluate_all_with_options(
+        let all_models = registry.evaluate_all_with_options(
             &snapshot,
             eval_gpu_idx,
             opts.quant,
@@ -119,8 +134,16 @@ fn main() {
             opts.kv_quant,
             &cfg,
         );
+        let evaluated_models: Vec<_> = if opts.has_model_filters() {
+            all_models
+                .into_iter()
+                .filter(|m| opts.matches_model(m))
+                .collect()
+        } else {
+            all_models
+        };
 
-        if let Some(note) = &gpu_fallback_note {
+        for note in &gpu_fallback_notes {
             eprintln!("Note: {note}");
         }
 

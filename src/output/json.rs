@@ -22,6 +22,16 @@ pub struct JsonOptions {
     pub mode: BenchMode,
     pub device: String,
     pub explain: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_gpus: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fits_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch_filter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_filter: Option<String>,
 }
 
 fn default_kv_quant() -> String {
@@ -95,6 +105,14 @@ impl CliJsonReport {
                 mode: opts.mode,
                 device: opts.device.display_label(),
                 explain: opts.explain,
+                all_gpus: opts.all_gpus.then_some(true),
+                calibration_file: opts
+                    .calibration_path
+                    .as_ref()
+                    .map(|p| p.display().to_string()),
+                fits_only: opts.fits_only.then_some(true),
+                arch_filter: opts.arch_filter.map(|a| a.as_str().to_ascii_lowercase()),
+                family_filter: opts.family_filter.clone(),
             },
             hardware: snapshot.hardware.clone(),
             benchmarks: JsonBenchmarks {

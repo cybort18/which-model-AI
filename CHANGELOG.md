@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- `--calibration <PATH>` CLI flag and strict partial/full JSON loader (`CalibrationConfig::from_json_file`, UTF-8 BOM-safe, `deny_unknown_fields`, range validation), plus optional uncalibrated `decode_launch_overhead_ms` (default `0.0`).
+- `--write-calibration <PATH>` in `tools/calibrate/calibrate.py` emitting exact `CalibrationConfig` JSON keys matching the active backend, plus placement-mismatch warnings when comparing `-ngl 0` CPU runs against GPU predictions.
+- `--all-gpus` CLI flag (mutually exclusive with explicit `--device`) to benchmark every detected hardware GPU and compare all paths side by side.
+- Analytical MoE routed-expert offload modeling (`--n-cpu-moe` / `-ncmoe K`) via `MoeRoutingSpec`, `ExecutionPlacement::HybridMoeOffload`, `min_cpu_moe_layers`, `decode_tps_moe_offload`, and `estimate_prefill_moe_offload`, backed by Hugging Face `config.json`-verified `moe_routing` metadata for all 11 MoE models in `data/models.json`.
+- Display/output filter flags `--fits`, `--arch <dense|moe>`, and `--family <NAME>` (bypassing the curated table cap in terminal output and filtering `models` in `--json`).
+- Weekly `.github/workflows/sync-models.yml` workflow and resilient retry/backoff + exit-code separation (`0` OK, `1` drift/error, `2` CLI error, `3` transient network/HTTP `429`/`5xx`) + `--self-test` in `scripts/sync_models.py` (now wired into `ci.yml`).
+- `CODE_OF_CONDUCT.md`.
+
+### Fixed
+- Fixed `scripts/sync_models.py --write` writing CRLF line endings on Windows (`write_bytes` now enforces UTF-8 LF without BOM).
+- Clarified default curated table footer wording from `larger Too Large model(s) omitted` to `larger summary row(s) omitted` (`8 + 6 = 14` curated anchor rows), with singular-row unit test coverage.
+
 ## [0.2.1] - 2026-12-25
 
 ### Changed

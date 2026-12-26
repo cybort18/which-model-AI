@@ -213,18 +213,22 @@ Issue `#34640` (`271.7 t/s pp512` on Ryzen 5 5600X with `-ngl 0`) was explicitly
    `--standard` measures sustained stability over 6 s (CPU) and 2.5 s (GPU), capturing immediate turbo power-limit (PL2 -> PL1) drop-off. Thin-and-light laptops with heat-pipe thermal soak periods of 30-90 seconds should run `--soak` (45 s CPU / 15 s GPU) for worst-case sustained `tau`.
 3. **Asymmetric Flex-Mode RAM:**
    Laptops populated with asymmetric DIMMs (e.g., 8 GiB + 4 GiB DDR4-3200) run dual-channel (~51.2 GB/s theoretical) in the lower symmetric window and drop to single-channel (~25.6 GB/s) in the upper asymmetric region. Live STREAM measurements reflect whichever physical DRAM region Windows allocates at benchmark time; results can vary between single- and dual-channel bands when system memory is heavily occupied.
-4. **MoE Routed-Expert Offload:**
-   Default hybrid estimates model uniform layer splits (`-ngl k`). Advanced `llama.cpp` users running sparse MoE checkpoints with `--n-cpu-moe` / `-ot exps=CPU` (keeping attention + KV in VRAM and routed experts in System RAM) can exceed uniform-split decode speed on large MoE models.
+4. **MoE Routed-Expert Offload (`--n-cpu-moe` / `-ncmoe K`):**
+   For the 11 sparse MoE models in `data/models.json` with Hugging Face `config.json`-verified `moe_routing` metadata (`moe_layers`, `routed_expert_params_b`, `active_routed_params_b`), discrete-GPU overflow evaluation compares both uniform layer splitting (`-ngl K`) and expert-only offloading (`-ncmoe K`, keeping attention, KV cache, dense leading layers, shared experts, embeddings, and `(M - K)` layers' routed experts in VRAM while placing `K` layers' routed experts in RAM) and reports whichever fitting option yields higher decode throughput. Because this repository has not yet collected paired discrete-GPU `llama-bench -ncmoe` runs, `-ncmoe K` currently uses `1 * hybrid_sync_latency_ms` (`0.25 ms`) as an optimistic analytical floor rather than a calibrated per-layer round-trip constant.
+5. **Per-Token Decode Launch Overhead (`decode_launch_overhead_ms`):**
+   Single-device decode defaults to `decode_launch_overhead_ms = 0.0` (no uncalibrated universal constant assumed across CUDA, Vulkan, Metal, and CPU backends), so theoretical decode throughput on very small (`< 1B`) or ultra-sparse MoE models on high-bandwidth discrete GPUs represents a bandwidth upper bound. Users and calibration runs can supply an explicit additive floor via `--calibration <PATH>`.
 
 ---
 
 ## 7. Empirical Calibration Protocol
 
-To validate or refine `eta_bw`, `eta_comp_cpu_int8`, and `k_comp_vs_fp32` on real hardware, use the stdlib-only harness in `tools/calibrate/calibrate.py` (documented in `tools/calibrate/README.md`):
+To validate or refine `eta_bw`, `eta_comp_cpu_int8`, `k_comp_vs_fp32`, and optional `decode_launch_overhead_ms` on real hardware, use the stdlib-only harness in `tools/calibrate/calibrate.py` (documented in `tools/calibrate/README.md`):
 
 1. Capture `which-model-ai --standard --json > host_which.json`.
 2. Capture `llama-bench -o json` on the same machine (always passing `-nopo 1 -dev none` for pure CPU `-ngl 0` measurements to prevent silent GPU `op_offload` per `#32368`).
-3. Run `python tools/calibrate/calibrate.py --which-json host_which.json --llama-bench-json host_bench.json` to compute decode & prefill MAPE and suggested calibration adjustments.
+3. Run `python tools/calibrate/calibrate.py --which-json host_which.json --llama-bench-json host_bench.json --write-calibration host_cal.json` to compute decode & prefill MAPE and emit partial `CalibrationConfig` JSON overrides loadable via `which-model-ai --calibration host_cal.json`.
+
+For automated Hugging Face drift checks, `scripts/sync_models.py` uses bounded retries with exponential backoff and distinct exit codes (`0` = matched, `1` = drift or validation error, `2` = CLI usage error, `3` = transient network / HTTP `429`/`5xx` error).
 
 ---
 

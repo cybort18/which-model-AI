@@ -20,7 +20,7 @@ use std::io::IsTerminal;
 
 /// Canonical anchor repos included in the default curated model table so every hardware class
 /// sees representative models from 0.5B through 70.6B across Dense, MoE, ISWA, and MLA families.
-const CURATED_ANCHOR_REPOS: &[&str] = &[
+pub(crate) const CURATED_ANCHOR_REPOS: &[&str] = &[
     "Qwen/Qwen2.5-0.5B-Instruct",
     "meta-llama/Llama-3.2-1B-Instruct",
     "Qwen/Qwen2.5-3B-Instruct",
@@ -174,23 +174,25 @@ fn select_curated_models_with_omitted(models: &[EvaluatedModel]) -> (Vec<&Evalua
         }
     }
 
-    // Ensure up to 2 HybridLayerSplit models are always visible when present so `-ngl` advice
-    // and WDDM spill warnings are never hidden in default output.
+    // Ensure up to 2 Hybrid (-ngl / -ncmoe) models are always visible when present so offload
+    // advice and WDDM spill warnings are never hidden in default output.
+    let is_hybrid = |p: ExecutionPlacement| {
+        matches!(
+            p,
+            ExecutionPlacement::HybridLayerSplit { .. }
+                | ExecutionPlacement::HybridMoeOffload { .. }
+        )
+    };
     let mut hybrid_included = models
         .iter()
         .enumerate()
-        .filter(|(idx, m)| {
-            selected_indices[*idx]
-                && matches!(m.evaluation.placement, ExecutionPlacement::HybridLayerSplit { .. })
-        })
+        .filter(|(idx, m)| selected_indices[*idx] && is_hybrid(m.evaluation.placement))
         .count();
     for (idx, m) in models.iter().enumerate() {
         if hybrid_included >= 2 {
             break;
         }
-        if !selected_indices[idx]
-            && matches!(m.evaluation.placement, ExecutionPlacement::HybridLayerSplit { .. })
-        {
+        if !selected_indices[idx] && is_hybrid(m.evaluation.placement) {
             selected_indices[idx] = true;
             hybrid_included += 1;
         }
@@ -313,11 +315,13 @@ pub fn render_terminal_report(
     let _ = writeln!(out);
 
     // 5. Compatible Open-Weight Models table
-    let (visible_models, omitted_too_large): (Vec<&EvaluatedModel>, usize) = if opts.explain {
-        (models.iter().collect(), 0)
-    } else {
-        select_curated_models_with_omitted(models)
-    };
+    let filters_active = opts.has_model_filters();
+    let (visible_models, omitted_too_large): (Vec<&EvaluatedModel>, usize) =
+        if opts.explain || filters_active {
+            (models.iter().collect(), 0)
+        } else {
+            select_curated_models_with_omitted(models)
+        };
     let _ = writeln!(
         out,
         "{}",
@@ -326,7 +330,14 @@ pub fn render_terminal_report(
             opts.quant, opts.context_tokens, prompt_label
         ))
     );
-    write_models_table(&mut out, &visible_models, &prompt_label, st);
+    if visible_models.is_empty() {
+        let _ = writeln!(
+            out,
+            "  No models matched the active filters (--fits / --arch / --family)."
+        );
+    } else {
+        write_models_table(&mut out, &visible_models, &prompt_label, st);
+    }
 
     let has_native_ctx_exceeded = visible_models.iter().any(|m| m.exceeds_native_context);
     if has_native_ctx_exceeded {
@@ -337,10 +348,14 @@ pub fn render_terminal_report(
         );
     }
 
-    // Explicit WDDM spill warning whenever any displayed model uses Hybrid (-ngl K)
+    // Explicit WDDM spill warning whenever any displayed model uses Hybrid (-ngl K / -ncmoe K)
     if let Some(sample_hybrid) = visible_models.iter().find(|m| {
         m.evaluation.wddm_spill.at_risk
-            && matches!(m.evaluation.placement, ExecutionPlacement::HybridLayerSplit { .. })
+            && matches!(
+                m.evaluation.placement,
+                ExecutionPlacement::HybridLayerSplit { .. }
+                    | ExecutionPlacement::HybridMoeOffload { .. }
+            )
     }) {
         let spill = &sample_hybrid.evaluation.wddm_spill;
         let spilled_note = match spill.estimated_spilled_tps {
@@ -350,20 +365,30 @@ pub fn render_terminal_report(
             _ => String::new(),
         };
         let warn_line = format!(
-            "Warning: Models marked Hybrid (-ngl K) exceed local VRAM. Pass -ngl <K> explicitly in llama.cpp to avoid Windows WDDM Shared GPU Memory spill over PCIe{spilled_note}."
+            "Warning: Models marked Hybrid (-ngl K / -ncmoe K) exceed local VRAM. Pass -ngl <K> or --n-cpu-moe <K> explicitly in llama.cpp to avoid Windows WDDM Shared GPU Memory spill over PCIe{spilled_note}."
         );
         let _ = writeln!(out, "  {}", st.yellow(&warn_line));
     }
 
-    if !opts.explain && visible_models.len() < models.len() {
+    if visible_models.iter().any(|m| {
+        matches!(
+            m.evaluation.placement,
+            ExecutionPlacement::HybridMoeOffload { .. }
+        )
+    }) {
+        let note = "Note: Hybrid (-ncmoe K) estimates are analytical Roofline floors pending paired discrete-GPU llama-bench -ncmoe calibration.";
+        let _ = writeln!(out, "  {}", st.dim(note));
+    }
+
+    if !opts.explain && !filters_active && visible_models.len() < models.len() {
         let footer = if omitted_too_large > 0 {
-            let model_word = if omitted_too_large == 1 {
-                "model"
+            let row_word = if omitted_too_large == 1 {
+                "row"
             } else {
-                "models"
+                "rows"
             };
             format!(
-                "Showing {} of {} verified models ({} larger Too Large {model_word} omitted). Re-run with --explain to show all {} models and Roofline math.",
+                "Showing {} of {} verified models ({} larger summary {row_word} omitted). Re-run with --explain to show all {} models and Roofline math.",
                 visible_models.len(),
                 models.len(),
                 omitted_too_large,
@@ -816,6 +841,20 @@ fn write_explain_appendix(
         report.baseline.kv_dtype.bytes_per_element(),
         config.prefill_ubatch_tokens,
     );
+    if let Some(ref cal_path) = opts.calibration_path {
+        let _ = writeln!(
+            out,
+            "    Calibration : {} (custom overrides loaded; decode_launch_overhead_ms = {:.2} ms)",
+            cal_path.display(),
+            config.decode_launch_overhead_ms,
+        );
+    } else if config.decode_launch_overhead_ms > 0.0 {
+        let _ = writeln!(
+            out,
+            "    Launch Floor: decode_launch_overhead_ms = {:.2} ms",
+            config.decode_launch_overhead_ms,
+        );
+    }
 
     let cpu_tau_eff = resolve_prefill_tau(
         report.baseline.prompt_tokens,
@@ -899,6 +938,9 @@ fn format_execution(placement: ExecutionPlacement) -> String {
         ExecutionPlacement::PureCpuRam => "CPU".to_owned(),
         ExecutionPlacement::HybridLayerSplit { gpu_layers, .. } => {
             format!("Hybrid (-ngl {gpu_layers})")
+        }
+        ExecutionPlacement::HybridMoeOffload { cpu_moe_layers, .. } => {
+            format!("Hybrid (-ncmoe {cpu_moe_layers})")
         }
         ExecutionPlacement::DoesNotFit => "-".to_owned(),
     }

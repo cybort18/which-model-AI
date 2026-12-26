@@ -15,12 +15,13 @@ use crate::engine::quant::{KvCacheDtype, PARAMS_PER_BILLION, QuantFormat};
 use crate::engine::roofline::{
     BYTES_PER_DECIMAL_GB, BYTES_PER_GIB, BackendKind, CalibrationConfig, ExecutionPlacement,
     MemoryRequirement, ModelSpec, OverheadProfile, PrefillEstimate, WddmSpillAssessment,
-    assess_wddm_spill_risk, canonical_kv_bytes_per_sqrt_pb, decode_tps_hybrid,
-    decode_tps_single_device, effective_cpu_bandwidth_bytes_per_sec,
-    effective_cpu_prefill_flops_per_sec, effective_gpu_bandwidth_bytes_per_sec,
-    effective_gpu_prefill_flops_per_sec, estimate_memory_requirement, estimate_prefill_hybrid,
-    estimate_prefill_single_device, max_safe_gpu_layers, prefill_ubatch_count, resolve_prefill_tau,
-    sanitize_non_neg,
+    apply_decode_launch_overhead, assess_wddm_spill_risk, canonical_kv_bytes_per_sqrt_pb,
+    decode_tps_hybrid, decode_tps_moe_offload, decode_tps_single_device,
+    effective_cpu_bandwidth_bytes_per_sec, effective_cpu_prefill_flops_per_sec,
+    effective_gpu_bandwidth_bytes_per_sec, effective_gpu_prefill_flops_per_sec,
+    estimate_memory_requirement, estimate_prefill_hybrid, estimate_prefill_moe_offload,
+    estimate_prefill_single_device, max_safe_gpu_layers, min_cpu_moe_layers, prefill_ubatch_count,
+    resolve_prefill_tau, sanitize_non_neg,
 };
 use crate::platform::{
     DECIMAL_GIGA, GpuMemoryArchitecture, MemoryPoolAccounting, SystemBenchmarkSnapshot,
@@ -540,14 +541,29 @@ pub fn evaluate_tier(
         baseline.kv_dtype,
         overhead_profile,
     );
-    let p_bw_b = solve_p_bw_billions(
-        effective_bw_bytes_per_sec,
-        effective_compute_flops_per_sec,
-        baseline.quant,
-        baseline.decode_kv_eval_tokens.min(baseline.context_tokens),
-        baseline.kv_dtype,
-        threshold.min_decode_tps,
-    );
+    let launch_s = config.decode_launch_overhead_seconds();
+    let effective_min_tps = if launch_s > 0.0 && threshold.min_decode_tps > 0.0 {
+        let target_period = 1.0 / threshold.min_decode_tps;
+        if target_period <= launch_s {
+            f64::INFINITY
+        } else {
+            1.0 / (target_period - launch_s)
+        }
+    } else {
+        threshold.min_decode_tps
+    };
+    let p_bw_b = if effective_min_tps.is_finite() {
+        solve_p_bw_billions(
+            effective_bw_bytes_per_sec,
+            effective_compute_flops_per_sec,
+            baseline.quant,
+            baseline.decode_kv_eval_tokens.min(baseline.context_tokens),
+            baseline.kv_dtype,
+            effective_min_tps,
+        )
+    } else {
+        0.0
+    };
     let p_comp_b = solve_p_comp_billions(
         effective_bw_bytes_per_sec,
         effective_compute_flops_per_sec,
@@ -795,7 +811,25 @@ pub fn evaluate_system_lpr(
     );
 
     let mut paths = Vec::new();
-    if let Some(idx) = active_gpu_idx
+    if snapshot.gpu_benches.len() > 1 {
+        for (idx, gpu) in snapshot.hardware.gpus.iter().enumerate() {
+            if let Some(gpu_bench) = snapshot.gpu_bench_for(&gpu.id) {
+                let gpu_acc = snapshot.hardware.memory_accounting(Some(idx));
+                let gpu_bw_eff = effective_gpu_bandwidth_bytes_per_sec(gpu, gpu_bench, config);
+                let gpu_comp_eff = effective_gpu_prefill_flops_per_sec(gpu, gpu_bench, config);
+                paths.push(evaluate_path_lpr(
+                    BackendKind::from(gpu.memory_arch),
+                    gpu.name.clone(),
+                    gpu_acc.gpu_usable_vram_bytes,
+                    gpu_bw_eff,
+                    gpu_comp_eff,
+                    gpu_bench.thermal_stability_ratio,
+                    baseline,
+                    config,
+                ));
+            }
+        }
+    } else if let Some(idx) = active_gpu_idx
         && let Some(gpu) = snapshot.hardware.gpus.get(idx)
         && let Some(gpu_bench) = snapshot.gpu_bench_for(&gpu.id)
     {
@@ -912,14 +946,18 @@ pub fn evaluate_model(
     let cpu_comp_eff = effective_cpu_prefill_flops_per_sec(&snapshot.cpu_bench, config);
     let cpu_fits =
         cpu_req.total_required_bytes <= mem.cpu_usable_ram_bytes && mem.cpu_usable_ram_bytes > 0;
+    let launch_s = config.decode_launch_overhead_seconds();
     let cpu_tps = if cpu_fits {
-        decode_tps_single_device(
-            model,
-            quant,
-            effective_kv_eval,
-            kv_dtype,
-            cpu_bw_eff,
-            cpu_comp_eff,
+        apply_decode_launch_overhead(
+            decode_tps_single_device(
+                model,
+                quant,
+                effective_kv_eval,
+                kv_dtype,
+                cpu_bw_eff,
+                cpu_comp_eff,
+            ),
+            launch_s,
         )
     } else {
         0.0
@@ -983,13 +1021,16 @@ pub fn evaluate_model(
                         && mem.gpu_usable_vram_bytes > 0;
 
                     if gpu_fits_pure {
-                        let gpu_tps = decode_tps_single_device(
-                            model,
-                            quant,
-                            effective_kv_eval,
-                            kv_dtype,
-                            gpu_bw_eff,
-                            gpu_comp_eff,
+                        let gpu_tps = apply_decode_launch_overhead(
+                            decode_tps_single_device(
+                                model,
+                                quant,
+                                effective_kv_eval,
+                                kv_dtype,
+                                gpu_bw_eff,
+                                gpu_comp_eff,
+                            ),
+                            launch_s,
                         );
                         if gpu_tps > 0.0 || !cpu_fits || cpu_tps <= 0.0 {
                             let gpu_prefill = estimate_prefill_single_device(
@@ -1032,17 +1073,20 @@ pub fn evaluate_model(
                             let cpu_needed =
                                 cpu_slice_bytes.saturating_add(cpu_req.runtime_overhead_bytes);
                             if cpu_needed <= mem.cpu_usable_ram_bytes {
-                                let tps = decode_tps_hybrid(
-                                    model,
-                                    quant,
-                                    effective_kv_eval,
-                                    kv_dtype,
-                                    alpha,
-                                    gpu_bw_eff,
-                                    gpu_comp_eff,
-                                    cpu_bw_eff,
-                                    cpu_comp_eff,
-                                    config,
+                                let tps = apply_decode_launch_overhead(
+                                    decode_tps_hybrid(
+                                        model,
+                                        quant,
+                                        effective_kv_eval,
+                                        kv_dtype,
+                                        alpha,
+                                        gpu_bw_eff,
+                                        gpu_comp_eff,
+                                        cpu_bw_eff,
+                                        cpu_comp_eff,
+                                        config,
+                                    ),
+                                    launch_s,
                                 );
                                 let pf = estimate_prefill_hybrid(
                                     model,
@@ -1084,31 +1128,89 @@ pub fn evaluate_model(
                             None
                         };
 
-                        match (hybrid_candidate, cpu_fits) {
-                            (Some((h_place, h_req, h_tps, h_pf)), true) => {
-                                if h_tps >= cpu_tps {
-                                    (h_place, h_req, h_tps, h_pf, spill)
-                                } else {
-                                    (
-                                        ExecutionPlacement::PureCpuRam,
-                                        cpu_req,
-                                        cpu_tps,
-                                        cpu_prefill,
-                                        spill,
-                                    )
-                                }
+                        let moe_candidate = min_cpu_moe_layers(
+                            model,
+                            quant,
+                            &gpu_req,
+                            mem.gpu_usable_vram_bytes,
+                        )
+                        .and_then(|cpu_moe_layers| {
+                            let routing = model.moe_routing?;
+                            let cpu_routed_bytes = ((cpu_moe_layers as f64
+                                / routing.moe_layers as f64)
+                                * quant.effective_bytes_per_param()
+                                * crate::engine::quant::PARAMS_PER_BILLION
+                                * routing.routed_expert_params_b)
+                                .ceil() as u64;
+                            let cpu_needed =
+                                cpu_routed_bytes.saturating_add(cpu_req.runtime_overhead_bytes);
+                            if cpu_needed > mem.cpu_usable_ram_bytes {
+                                return None;
                             }
-                            (Some((h_place, h_req, h_tps, h_pf)), false) => {
-                                (h_place, h_req, h_tps, h_pf, spill)
-                            }
-                            (None, true) => (
+                            let tps = decode_tps_moe_offload(
+                                model,
+                                quant,
+                                effective_kv_eval,
+                                kv_dtype,
+                                cpu_moe_layers,
+                                gpu_bw_eff,
+                                gpu_comp_eff,
+                                cpu_bw_eff,
+                                cpu_comp_eff,
+                                config,
+                            );
+                            let pf = estimate_prefill_moe_offload(
+                                model,
+                                quant,
+                                prompt_tokens,
+                                kv_dtype,
+                                cpu_moe_layers,
+                                gpu_bw_eff,
+                                gpu_comp_eff,
+                                gpu_bench.thermal_stability_ratio,
+                                cpu_bw_eff,
+                                cpu_comp_eff,
+                                snapshot.cpu_bench.thermal_stability_ratio,
+                                config,
+                            );
+                            let combined_req = MemoryRequirement {
+                                weights_bytes: gpu_req.weights_bytes,
+                                kv_cache_bytes: gpu_req.kv_cache_bytes,
+                                runtime_overhead_bytes: gpu_req
+                                    .runtime_overhead_bytes
+                                    .saturating_add(cpu_req.runtime_overhead_bytes),
+                                total_required_bytes: gpu_req
+                                    .total_required_bytes
+                                    .saturating_add(cpu_req.runtime_overhead_bytes),
+                            };
+                            Some((
+                                ExecutionPlacement::HybridMoeOffload {
+                                    cpu_moe_layers,
+                                    total_moe_layers: routing.moe_layers,
+                                },
+                                combined_req,
+                                tps,
+                                pf,
+                            ))
+                        });
+
+                        let best_candidate = [
+                            hybrid_candidate,
+                            moe_candidate,
+                            cpu_fits.then_some((
                                 ExecutionPlacement::PureCpuRam,
                                 cpu_req,
                                 cpu_tps,
                                 cpu_prefill,
-                                spill,
-                            ),
-                            (None, false) => (
+                            )),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .max_by(|a, b| a.2.total_cmp(&b.2));
+
+                        match best_candidate {
+                            Some((place, req, tps, pf)) => (place, req, tps, pf, spill),
+                            None => (
                                 ExecutionPlacement::DoesNotFit,
                                 gpu_req,
                                 0.0,
@@ -1129,13 +1231,16 @@ pub fn evaluate_model(
                     let uma_gpu_fits = gpu_req.total_required_bytes <= mem.gpu_usable_vram_bytes
                         && mem.gpu_usable_vram_bytes > 0;
                     let uma_gpu_tps = if uma_gpu_fits {
-                        decode_tps_single_device(
-                            model,
-                            quant,
-                            effective_kv_eval,
-                            kv_dtype,
-                            gpu_bw_eff,
-                            gpu_comp_eff,
+                        apply_decode_launch_overhead(
+                            decode_tps_single_device(
+                                model,
+                                quant,
+                                effective_kv_eval,
+                                kv_dtype,
+                                gpu_bw_eff,
+                                gpu_comp_eff,
+                            ),
+                            launch_s,
                         )
                     } else {
                         0.0

@@ -502,8 +502,8 @@ mod tests {
             .unwrap();
         let plain = render_terminal_report(&opts, &snap, &lpr, &models, &cfg, false);
         assert_strictly_plain_ascii(&plain);
-        assert_eq!(plain.matches("Too Large").count(), 3); // 2 table rows + 1 footer mention
-        assert!(plain.contains("larger Too Large models omitted). Re-run with --explain to show all 70 models and Roofline math."));
+        assert_eq!(plain.matches("Too Large").count(), 2); // exactly 2 table rows
+        assert!(plain.contains("larger summary rows omitted). Re-run with --explain to show all 70 models and Roofline math."));
         assert!(!plain.contains("Llama-3.3-70B-Instruct"));
         for m in &models {
             if m.status == ModelStatus::TooLarge
@@ -522,6 +522,57 @@ mod tests {
         assert!(colored.contains("\x1b[2mToo Large"));
         assert!(!colored.contains("\x1b[31mToo Large"));
         assert!(colored.contains("\x1b[31mSlow "));
+
+        // Singular footer wording ("1 larger summary row omitted") when exactly 3 curated TooLarge exist.
+        let three_too_large_subset: Vec<_> = curated
+            .iter()
+            .cloned()
+            .cloned()
+            .chain(
+                models
+                    .iter()
+                    .find(|m| {
+                        m.status == ModelStatus::TooLarge
+                            && !curated.iter().any(|c| c.repo_id == m.repo_id)
+                            && crate::output::terminal::CURATED_ANCHOR_REPOS
+                                .contains(&m.repo_id.as_str())
+                    })
+                    .cloned(),
+            )
+            .collect();
+        let singular_plain =
+            render_terminal_report(&opts, &snap, &lpr, &three_too_large_subset, &cfg, false);
+        assert!(
+            singular_plain.contains("(1 larger summary row omitted)."),
+            "expected singular wording in footer, got:\n{singular_plain}"
+        );
+
+        // Display filters (--fits / --arch / --family) bypass curated cap & handle empty results cleanly.
+        let mut filter_opts = CliOptions {
+            fits_only: true,
+            ..CliOptions::default()
+        };
+        let fitted: Vec<_> = models
+            .iter()
+            .filter(|m| filter_opts.matches_model(m))
+            .cloned()
+            .collect();
+        assert!(!fitted.is_empty());
+        assert!(fitted.iter().all(|m| m.status != ModelStatus::TooLarge));
+        let fitted_plain =
+            render_terminal_report(&filter_opts, &snap, &lpr, &fitted, &cfg, false);
+        assert!(!fitted_plain.contains("Too Large"));
+        assert!(!fitted_plain.contains("Showing "));
+
+        filter_opts.family_filter = Some("nonexistent-family-xyz".to_owned());
+        let empty_filtered: Vec<_> = models
+            .iter()
+            .filter(|m| filter_opts.matches_model(m))
+            .cloned()
+            .collect();
+        let empty_plain =
+            render_terminal_report(&filter_opts, &snap, &lpr, &empty_filtered, &cfg, false);
+        assert!(empty_plain.contains("No models matched the active filters"));
 
         // --explain still lists all 70 models without the curated truncation footer.
         opts.explain = true;

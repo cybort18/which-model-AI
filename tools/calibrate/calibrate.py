@@ -172,6 +172,12 @@ def parse_llama_bench_entries(bench_rows: list[dict[str, Any]]) -> list[dict[str
 
 def infer_current_coefficients(which_report: dict[str, Any]) -> tuple[float, float, str]:
     """Infers active `(eta_bw, prefill_factor, prefill_factor_name)` for the primary path."""
+    eta_bw, k_comp, pf_label, _, _ = infer_coefficient_keys(which_report)
+    return eta_bw, k_comp, pf_label
+
+
+def infer_coefficient_keys(which_report: dict[str, Any]) -> tuple[float, float, str, str, str]:
+    """Returns `(eta_bw, prefill_factor, display_name, bw_json_key, pf_json_key)` matching Rust `CalibrationConfig`."""
     lpr = which_report.get("lpr", {})
     primary = lpr.get("primary_path", {})
     backend = primary.get("backend", "CpuOnly")
@@ -180,24 +186,67 @@ def infer_current_coefficients(which_report: dict[str, Any]) -> tuple[float, flo
         cpu_bench = which_report.get("benchmarks", {}).get("cpu", {})
         int8_gops = cpu_bench.get("int8_gops")
         if int8_gops is not None and float(int8_gops) > 0.0:
-            return DEFAULT_ETA_BW["CpuOnly"], DEFAULT_PREFILL_FACTOR["CpuInt8"], "eta_comp_cpu_int8"
-        return DEFAULT_ETA_BW["CpuOnly"], DEFAULT_PREFILL_FACTOR["CpuFp32Fallback"], "k_comp_cpu_vs_fp32"
+            return (
+                DEFAULT_ETA_BW["CpuOnly"],
+                DEFAULT_PREFILL_FACTOR["CpuInt8"],
+                "eta_comp_cpu_int8",
+                "eta_bw_cpu_simd",
+                "eta_comp_cpu_int8",
+            )
+        return (
+            DEFAULT_ETA_BW["CpuOnly"],
+            DEFAULT_PREFILL_FACTOR["CpuFp32Fallback"],
+            "k_comp_cpu_vs_fp32",
+            "eta_bw_cpu_simd",
+            "k_comp_cpu_vs_fp32",
+        )
 
     gpus = which_report.get("hardware", {}).get("gpus", [])
     matched_gpu = next((g for g in gpus if g.get("name") == primary.get("device_name")), gpus[0] if gpus else {})
     compute_class = matched_gpu.get("compute_class", "GenericDiscrete")
 
+    pf_key_map = {
+        "NvidiaTensor": "k_comp_nvidia_tensor",
+        "AmdRdnaDiscrete": "k_comp_amd_rdna_discrete",
+        "IntelXmx": "k_comp_intel_xmx",
+        "ModernUmaIgpu": "k_comp_modern_uma_igpu",
+        "LegacyNonMatrix": "k_comp_legacy_non_matrix",
+        "GenericDiscrete": "k_comp_generic_discrete",
+        "GenericIntegrated": "k_comp_generic_integrated",
+    }
     if backend == "DiscreteGpu":
         eta_bw = DEFAULT_ETA_BW["DiscreteGpu"]
+        bw_key = "eta_bw_gpu_discrete"
     elif compute_class in ("ModernUmaIgpu", "IntelXmx"):
         eta_bw = DEFAULT_ETA_BW["UnifiedUmaModern"]
+        bw_key = "eta_bw_gpu_integrated_modern"
     elif compute_class == "LegacyNonMatrix":
         eta_bw = DEFAULT_ETA_BW["UnifiedUmaLegacy"]
+        bw_key = "eta_bw_gpu_integrated_legacy"
     else:
         eta_bw = DEFAULT_ETA_BW["UnifiedUmaGpu"]
+        bw_key = "eta_bw_gpu_integrated_default"
 
     k_comp = DEFAULT_PREFILL_FACTOR.get(compute_class, 0.85)
-    return eta_bw, k_comp, f"k_comp_vs_fp32 ({compute_class})"
+    pf_key = pf_key_map.get(compute_class, "k_comp_generic_discrete")
+    return eta_bw, k_comp, f"k_comp_vs_fp32 ({compute_class})", bw_key, pf_key
+
+
+def build_calibration_override(which_report: dict[str, Any], summary: dict[str, Any]) -> dict[str, float]:
+    """Builds a minimal JSON dict compatible with `which-model-ai --calibration <PATH>`."""
+    _, _, _, bw_key, pf_key = infer_coefficient_keys(which_report)
+    overrides: dict[str, float] = {}
+    rec_bw = summary.get("recommended_eta_bw")
+    if isinstance(rec_bw, (int, float)) and math.isfinite(rec_bw) and rec_bw > 0.0:
+        # Clamp strictly into Rust CalibrationConfig::validate()'s (0.0, 1.0] unit range.
+        overrides[bw_key] = round(min(float(rec_bw), 1.0), 4)
+    rec_pf = summary.get("recommended_prefill_factor")
+    if isinstance(rec_pf, (int, float)) and math.isfinite(rec_pf) and rec_pf >= 0.0:
+        if pf_key == "eta_comp_cpu_int8":
+            overrides[pf_key] = round(min(max(float(rec_pf), 0.0001), 1.0), 4)
+        else:
+            overrides[pf_key] = round(float(rec_pf), 4)
+    return overrides
 
 
 def analyze_calibration(
@@ -213,6 +262,7 @@ def analyze_calibration(
     prefill_pairs: list[tuple[float, float]] = []
     comparisons: list[dict[str, Any]] = []
 
+    warnings: list[str] = []
     for obs in grouped:
         lookup_key = model_repo_override or obs["model_label"]
         matched = match_which_model(which_models, lookup_key)
@@ -220,6 +270,18 @@ def analyze_calibration(
             continue
 
         ev = matched.get("evaluation", {})
+        placement = ev.get("placement")
+        ngl = obs["n_gpu_layers"]
+        if ngl == 0 and placement in ("PureVram", "UnifiedUmaGpu"):
+            warnings.append(
+                f"{matched.get('name')}: llama-bench used -ngl 0 (CPU), but which-model-ai predicted "
+                f"{placement}; rerun with `which-model-ai --device cpu --json` before applying overrides."
+            )
+        elif ngl > 0 and placement == "PureCpuRam":
+            warnings.append(
+                f"{matched.get('name')}: llama-bench used -ngl {ngl} (GPU), but which-model-ai predicted "
+                f"PureCpuRam; verify device placement before applying overrides."
+            )
         pred_dec = float(ev.get("decode_tps", 0.0))
         pred_pf = float((ev.get("prefill") or {}).get("prefill_tps", 0.0))
         obs_dec = obs["decode_tps"]
@@ -259,6 +321,7 @@ def analyze_calibration(
         "prefill_factor_name": pf_factor_name,
         "current_prefill_factor": cur_pf_factor,
         "recommended_prefill_factor": rec_pf_factor,
+        "warnings": warnings,
         "comparisons": comparisons,
     }
 
@@ -320,6 +383,8 @@ def run_self_test() -> int:
     assert abs(result["recommended_eta_bw"] - 0.88) < 1e-6
     assert abs(result["recommended_prefill_factor"] - 0.32) < 1e-6
     assert result["prefill_factor_name"] == "eta_comp_cpu_int8"
+    cal_override = build_calibration_override(synthetic_which, result)
+    assert cal_override == {"eta_bw_cpu_simd": 0.88, "eta_comp_cpu_int8": 0.32}, cal_override
 
     # 3. Verify BOM-safe JSON loading for UTF-8, UTF-8-BOM, and PowerShell 5.1 UTF-16LE-BOM.
     sample_payload = {"schema_version": "1.0", "ok": True, "count": 26}
@@ -400,6 +465,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Emit calibration summary as JSON.",
     )
+    parser.add_argument(
+        "--write-calibration",
+        type=Path,
+        default=None,
+        help="Write recommended partial CalibrationConfig JSON overrides for `which-model-ai --calibration`.",
+    )
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -440,6 +511,17 @@ def main(argv: list[str] | None = None) -> int:
         bench_rows = read_json_file(args.llama_bench_json)
 
     summary = analyze_calibration(which_report, bench_rows, model_repo_override=args.model_repo)
+    if args.write_calibration is not None:
+        overrides = build_calibration_override(which_report, summary)
+        if not overrides:
+            print("Error: no matched rows available to write calibration overrides.", file=sys.stderr)
+            return 1
+        args.write_calibration.write_bytes((json.dumps(overrides, indent=2) + "\n").encode("utf-8"))
+        print(f"Wrote calibration overrides to {args.write_calibration}: {overrides}", file=sys.stderr)
+
+    for warn in summary.get("warnings", []):
+        print(f"Warning: {warn}", file=sys.stderr)
+
     if args.json:
         print(json.dumps(summary, indent=2))
         return 0

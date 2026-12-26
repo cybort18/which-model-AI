@@ -28,7 +28,7 @@
 
 ## Sample Output
 
-Rendered from verbatim output of the updated `v0.2.1` table layout (captured just before the version bump, so the header prints `v0.2.0`; `.\target\release\which-model-ai.exe --standard --no-color`) with ANSI colors matching `src/output/terminal.rs`, on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 11.33 GiB OS RAM with 5.87 GiB free, Radeon Vega 6 Unified UMA, Windows 11 `x86_64`):
+Rendered from verbatim output of the `v0.2.1` table layout (captured just before the version bump and `summary rows` footer wording polish, so the header prints `v0.2.0`; `.\target\release\which-model-ai.exe --standard --no-color`) with ANSI colors matching `src/output/terminal.rs`, on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 11.33 GiB OS RAM with 5.87 GiB free, Radeon Vega 6 Unified UMA, Windows 11 `x86_64`):
 
 <p align="center">
   <img alt="which-model-ai terminal output on AMD Ryzen 3 5300U with 5.87 GiB free RAM" src="assets/terminal-demo.png" width="880" />
@@ -149,7 +149,7 @@ Most users can run `which-model-ai` with no flags at all. Here are the most usef
 | `--json` | Print machine-readable JSON output (`schema_version = "1.0"`). |
 
 <details>
-<summary>Advanced options (context length, quantization, KV cache, GPU selection)</summary>
+<summary>Advanced options (context length, quantization, KV cache, filtering, multi-GPU, calibration)</summary>
 
 | Flag | Default | Description |
 |---|---|---|
@@ -159,7 +159,12 @@ Most users can run `which-model-ai` with no flags at all. Here are the most usef
 | `--kv-quant <FORMAT>` | `F16` | KV cache precision (`F16`, `Q8_0`, `Q4_0`, case-insensitive; matches `llama.cpp` `-ctk`/`-ctv`; `Q8_0` cuts the KV cache portion by ~46.9%). |
 | `--standard` | default | Standard sustained benchmark (~6 s CPU, ~2.5 s GPU; same as omitting mode flags). |
 | `--soak` | off | Extended thermal soak benchmark (~45 s CPU, ~15 s GPU). Cannot be combined with `--quick` or `--standard`. |
-| `--device <TARGET>` | `auto` | Execution target: `auto`, `cpu`, or 0-based GPU index. |
+| `--device <TARGET>` | `auto` | Execution target: `auto`, `cpu`, or 0-based GPU index. Cannot be combined with `--all-gpus`. |
+| `--all-gpus` | off | Benchmark every detected hardware GPU and compare all paths side by side. |
+| `--calibration <PATH>` | off | Load partial or full JSON `CalibrationConfig` overrides (UTF-8 BOM-safe; rejects unknown fields or out-of-range values). |
+| `--fits` | off | Hide `Too Large` models and list all matching models that fit in memory. |
+| `--arch <TYPE>` | off | Filter models by architecture (`dense` or `moe`, case-insensitive). |
+| `--family <NAME>` | off | Filter models by family substring (case-insensitive, e.g., `Qwen`, `Llama`, `DeepSeek`). |
 | `--no-color` | off | Disable ANSI colors (also honors the `NO_COLOR` environment variable and non-TTY pipes). |
 | `-h`, `--help` | - | Print usage and exit (`0`). |
 | `-V`, `--version` | - | Print version and exit (`0`). |
@@ -201,6 +206,7 @@ Most users can run `which-model-ai` with no flags at all. Here are the most usef
 - [docs/research_windows_hw.md](docs/research_windows_hw.md): Windows Win32/DXGI/D3D12/WDDM/UMA hardware telemetry and `wgpu` DX12 FXC research notes.
 - [SECURITY.md](SECURITY.md): Vulnerability reporting, `irm | iex` verification, build provenance attestations, and unsigned binary disclosure.
 - [CONTRIBUTING.md](CONTRIBUTING.md): Development setup, CI checks, model registry guidelines, and calibration data submission.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): Community participation and reporting expectations.
 - [CHANGELOG.md](CHANGELOG.md): Release history and notable changes.
 - [tools/calibrate/README.md](tools/calibrate/README.md): Calibration harness for validating `which-model-ai --json` predictions against `llama-bench -o json`.
 - [`scripts/sync_models.py`](scripts/sync_models.py): Stdlib-only Hugging Face metadata validator/sync tool for `data/models.json`.

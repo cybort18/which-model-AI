@@ -1,0 +1,59 @@
+name: Sync Models Check
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-huggingface-drift:
+    name: Check data/models.json against Hugging Face
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate offline invariants and retry/exit-code self-tests
+        run: |
+          python3 -B scripts/sync_models.py --self-test
+          python3 -B scripts/sync_models.py --check --offline
+
+      - name: Check live Hugging Face metadata for drift
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set +e
+          output="$(python3 -B scripts/sync_models.py --check --retries 3 2>&1)"
+          code=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$code" -eq 0 ]; then
+            echo "No upstream Hugging Face metadata drift detected." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif [ "$code" -eq 3 ]; then
+            echo "::warning title=Transient Hugging Face error::Skipped drift verdict because Hugging Face returned a transient network/429/5xx error (exit code 3)."
+            {
+              echo "### Transient Upstream Error (No Action Needed)"
+              echo "Hugging Face could not be reached cleanly after retries (exit code 3)."
+              echo '```text'
+              printf '%s\n' "$output"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          else
+            {
+              echo "### Registry Drift or Validation Failure (exit code $code)"
+              echo '```text'
+              printf '%s\n' "$output"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$code"
+          fi

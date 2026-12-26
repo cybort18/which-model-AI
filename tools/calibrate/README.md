@@ -37,3 +37,12 @@ python tools\calibrate\calibrate.py --which-json which.json --run-llama-bench --
 ```
 
 Add `--json` to emit the MAPE and recommended calibration summary in machine-readable JSON.
+
+### 4. Export & Reuse Calibrated Overrides (`--write-calibration` -> `--calibration`)
+
+```powershell
+python tools\calibrate\calibrate.py --which-json which.json --llama-bench-json bench.json --write-calibration host_cal.json
+.\target\release\which-model-ai.exe --standard --calibration host_cal.json --explain
+```
+
+`--write-calibration` emits only the adjusted `CalibrationConfig` keys matching the active backend (`eta_bw_*`, `eta_comp_cpu_int8`, or `k_comp_*`). `which-model-ai --calibration <PATH>` accepts partial or full JSON files (UTF-8 BOM-safe) and rejects unknown fields or out-of-range values. You can also set `"decode_launch_overhead_ms"` manually in that file if you measure a non-zero per-token launch floor on your backend.

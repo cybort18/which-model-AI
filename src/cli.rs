@@ -7,10 +7,12 @@
 
 use crate::engine::quant::{KvCacheDtype, QuantFormat};
 use crate::platform::BenchMode;
+use crate::registry::{EvaluatedModel, ModelArchitecture, ModelStatus};
 use lexopt::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 /// Minimum supported `--context` length in tokens (`256`).
@@ -48,7 +50,7 @@ impl DeviceSelection {
 }
 
 /// Validated runtime options parsed from CLI arguments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOptions {
     pub json: bool,
     pub context_tokens: u32,
@@ -58,6 +60,11 @@ pub struct CliOptions {
     pub mode: BenchMode,
     pub explain: bool,
     pub device: DeviceSelection,
+    pub all_gpus: bool,
+    pub calibration_path: Option<PathBuf>,
+    pub fits_only: bool,
+    pub arch_filter: Option<ModelArchitecture>,
+    pub family_filter: Option<String>,
     pub no_color: bool,
 }
 
@@ -72,6 +79,11 @@ impl Default for CliOptions {
             mode: BenchMode::Standard,
             explain: false,
             device: DeviceSelection::Auto,
+            all_gpus: false,
+            calibration_path: None,
+            fits_only: false,
+            arch_filter: None,
+            family_filter: None,
             no_color: false,
         }
     }
@@ -92,10 +104,36 @@ impl CliOptions {
             }
         }
     }
+
+    /// True if any display/output filter (`--fits`, `--arch`, or `--family`) is active.
+    #[must_use]
+    pub const fn has_model_filters(&self) -> bool {
+        self.fits_only || self.arch_filter.is_some() || self.family_filter.is_some()
+    }
+
+    /// Returns true if `model` matches all active `--fits`, `--arch`, and `--family` filters.
+    #[must_use]
+    pub fn matches_model(&self, model: &EvaluatedModel) -> bool {
+        if self.fits_only && model.status == ModelStatus::TooLarge {
+            return false;
+        }
+        if let Some(arch) = self.arch_filter
+            && model.architecture != arch
+        {
+            return false;
+        }
+        if let Some(ref fam) = self.family_filter {
+            let needle = fam.to_ascii_lowercase();
+            if !model.family.to_ascii_lowercase().contains(&needle) {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// Top-level CLI action returned by [`parse_args`] and [`parse_args_from`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliAction {
     Run(CliOptions),
     Help,
@@ -231,13 +269,42 @@ fn parse_with_parser(mut parser: lexopt::Parser) -> Result<CliAction, CliError> 
                     .map_err(|e| CliError::new(e.to_string()))?;
                 opts.device = parse_device_value(&raw)?;
             }
+            Long("all-gpus") => opts.all_gpus = true,
+            Long("calibration") => {
+                let raw = parser.value().map_err(|e| CliError::new(e.to_string()))?;
+                if raw.is_empty() {
+                    return Err(CliError::new("--calibration path cannot be empty"));
+                }
+                opts.calibration_path = Some(PathBuf::from(raw));
+            }
+            Long("fits") => opts.fits_only = true,
+            Long("arch") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                opts.arch_filter = Some(parse_arch_value(&raw)?);
+            }
+            Long("family") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(CliError::new("--family value cannot be empty"));
+                }
+                opts.family_filter = Some(trimmed.to_owned());
+            }
             other => {
                 return Err(CliError::new(other.unexpected().to_string()));
             }
         }
     }
 
-    // Cross-validate after loop so flag ordering (--prompt before --context) never breaks.
+    // Cross-validate after loop so flag ordering never breaks.
     if let Some(prompt) = opts.prompt_tokens
         && prompt > opts.context_tokens
     {
@@ -245,6 +312,11 @@ fn parse_with_parser(mut parser: lexopt::Parser) -> Result<CliAction, CliError> 
             "--prompt value {prompt} exceeds --context value {} (prompt must fit within context window)",
             opts.context_tokens
         )));
+    }
+    if opts.all_gpus && opts.device != DeviceSelection::Auto {
+        return Err(CliError::new(
+            "cannot combine --all-gpus with an explicit --device target",
+        ));
     }
 
     Ok(CliAction::Run(opts))
@@ -288,6 +360,18 @@ fn parse_device_value(val: &str) -> Result<DeviceSelection, CliError> {
     }
 }
 
+fn parse_arch_value(val: &str) -> Result<ModelArchitecture, CliError> {
+    if val.eq_ignore_ascii_case("dense") {
+        Ok(ModelArchitecture::Dense)
+    } else if val.eq_ignore_ascii_case("moe") {
+        Ok(ModelArchitecture::MoE)
+    } else {
+        Err(CliError::new(format!(
+            "invalid --arch value `{val}`: expected `dense` or `moe`"
+        )))
+    }
+}
+
 /// Concise plain-English `--help` text (zero emojis, zero fluff).
 #[must_use]
 pub fn help_text() -> String {
@@ -306,6 +390,11 @@ OPTIONS:
     --quick              Fast screening benchmark (~2 s sustained CPU, ~0.8 s GPU)
     --soak               Extended thermal soak benchmark (~45 s CPU, ~15 s GPU)
     --device <TARGET>    Target device: auto, cpu, or 0-based GPU index (default: auto)
+    --all-gpus           Benchmark every detected hardware GPU and compare them together
+    --calibration <PATH> Load partial or full JSON CalibrationConfig overrides (BOM-safe)
+    --fits               Show only models that fit in memory (hides Too Large rows)
+    --arch <TYPE>        Filter models by architecture: dense or moe
+    --family <NAME>      Filter models by family name substring (case-insensitive, e.g. Qwen)
     --explain            Show all 70 verified models, Roofline formulas, and calibration math
     --json               Emit machine-readable v1.0 JSON report to stdout
     --no-color           Disable ANSI terminal colors (also honors NO_COLOR env var)
@@ -362,7 +451,35 @@ mod tests {
                 mode: BenchMode::Quick,
                 explain: true,
                 device: DeviceSelection::CpuOnly,
+                all_gpus: false,
+                calibration_path: None,
+                fits_only: false,
+                arch_filter: None,
+                family_filter: None,
                 no_color: true,
+            })
+        );
+
+        let extra = parse_args_from([
+            "--all-gpus",
+            "--calibration",
+            "my cal.json",
+            "--fits",
+            "--arch",
+            "moe",
+            "--family",
+            "Qwen",
+        ])
+        .unwrap();
+        assert_eq!(
+            extra,
+            CliAction::Run(CliOptions {
+                all_gpus: true,
+                calibration_path: Some(PathBuf::from("my cal.json")),
+                fits_only: true,
+                arch_filter: Some(ModelArchitecture::MoE),
+                family_filter: Some("Qwen".to_owned()),
+                ..CliOptions::default()
             })
         );
 
@@ -428,5 +545,15 @@ mod tests {
         // Unknown flags / stray positional args
         assert!(parse_args_from(["--unknown-flag"]).is_err());
         assert!(parse_args_from(["stray-arg"]).is_err());
+
+        // --all-gpus conflicts with explicit --device
+        assert!(parse_args_from(["--all-gpus", "--device", "0"]).is_err());
+        assert!(parse_args_from(["--device", "cpu", "--all-gpus"]).is_err());
+        assert!(parse_args_from(["--all-gpus", "--device", "auto"]).is_ok());
+
+        // --arch / --family / --calibration validation
+        assert!(parse_args_from(["--arch", "transformer"]).is_err());
+        assert!(parse_args_from(["--family", "   "]).is_err());
+        assert!(parse_args_from(["--calibration", ""]).is_err());
     }
 }

@@ -8,13 +8,15 @@ use crate::engine::lpr::{
 use crate::engine::quant::{KvCacheDtype, QuantFormat};
 use crate::engine::roofline::{
     BYTES_PER_DECIMAL_GB, BYTES_PER_GIB, BYTES_PER_MIB, BackendKind, CalibrationConfig,
-    ExecutionPlacement, KvCacheSpec, ModelSpec, OverheadProfile, RooflineRegime, TAU_MAX, TAU_MIN,
-    assess_wddm_spill_risk, clamp_tau, decode_bytes_per_token_f64, decode_flops_per_token,
-    decode_tps_hybrid, decode_tps_single_device, effective_cpu_bandwidth_bytes_per_sec,
+    ExecutionPlacement, KvCacheSpec, ModelSpec, MoeRoutingSpec, OverheadProfile, RooflineRegime,
+    TAU_MAX, TAU_MIN, apply_decode_launch_overhead, assess_wddm_spill_risk, clamp_tau,
+    decode_bytes_per_token_f64, decode_flops_per_token, decode_tps_hybrid, decode_tps_moe_offload,
+    decode_tps_single_device, effective_cpu_bandwidth_bytes_per_sec,
     effective_cpu_prefill_flops_per_sec, effective_gpu_bandwidth_bytes_per_sec,
     effective_gpu_prefill_flops_per_sec, estimate_memory_requirement, estimate_prefill_hybrid,
-    estimate_prefill_single_device, max_safe_gpu_layers, prefill_memory_bytes_f64,
-    prefill_saturation_tau, prefill_total_flops, resolve_prefill_tau,
+    estimate_prefill_moe_offload, estimate_prefill_single_device, max_safe_gpu_layers,
+    min_cpu_moe_layers, prefill_memory_bytes_f64, prefill_saturation_tau, prefill_total_flops,
+    resolve_prefill_tau,
 };
 use crate::platform::{
     CpuBenchConfig, CpuBackend, CpuBenchmarkResult, CpuInfo, GpuAdapterInfo, GpuBenchConfig,
@@ -338,6 +340,7 @@ fn model_llama31_8b() -> ModelSpec {
         },
         vocab_size: 128_256,
         tied_embeddings: false,
+        moe_routing: None,
     }
 }
 
@@ -355,6 +358,7 @@ fn model_qwen25_14b() -> ModelSpec {
         },
         vocab_size: 152_064,
         tied_embeddings: false,
+        moe_routing: None,
     }
 }
 
@@ -372,6 +376,7 @@ fn model_qwen25_32b() -> ModelSpec {
         },
         vocab_size: 152_064,
         tied_embeddings: false,
+        moe_routing: None,
     }
 }
 
@@ -389,6 +394,11 @@ fn model_qwen3_30b_a3b_moe() -> ModelSpec {
         },
         vocab_size: 151_936,
         tied_embeddings: false,
+        moe_routing: Some(MoeRoutingSpec {
+            moe_layers: 48,
+            routed_expert_params_b: 28.991,
+            active_routed_params_b: 1.812,
+        }),
     }
 }
 
@@ -1833,6 +1843,7 @@ fn roofline_applies_tied_large_vocab_bpw_adjustment_for_gemma2_9b() {
         kv_spec: KvCacheSpec::gemma2_iswa(42, 8, 256, 4096),
         vocab_size: 256_000,
         tied_embeddings: true,
+        moe_routing: None,
     };
 
     // Expected Q4_K_M bpw = 4.87 + 0.08 = 4.95 -> 9.242e9 * (4.95 / 8) = 5.7185 GB (actual HF GGUF: 5.76 GB)
@@ -2036,6 +2047,7 @@ fn unbenchmarked_preferred_gpu_falls_back_to_benchmarked_secondary_gpu() {
             },
             vocab_size: 128_256,
             tied_embeddings: true,
+            moe_routing: None,
         },
         QuantFormat::Q4_K_M,
         4096,
@@ -2061,6 +2073,7 @@ fn iswa_long_context_attention_flops_bounded_by_sliding_window() {
         kv_spec: KvCacheSpec::gemma3_iswa(48, 8, 256, 1024),
         vocab_size: 262_208,
         tied_embeddings: true,
+        moe_routing: None,
     };
     let gemma3_12b_full = ModelSpec {
         kv_spec: KvCacheSpec::StandardGqa {
@@ -2101,4 +2114,168 @@ fn iswa_long_context_attention_flops_bounded_by_sliding_window() {
         2.0 * (8.0 * s * s + 40.0 * (2.0 * s * w - w * w)) * 16.0 * 256.0;
     assert!(approx_eq(pf_attn_iswa, expected_pf_attn_iswa, 1e-9));
     assert!(approx_eq(pf_attn_full / pf_attn_iswa, 4.5885, 1e-3));
+}
+
+#[test]
+fn calibration_config_partial_json_bom_validation_and_launch_floor() {
+    // Partial override with UTF-8 BOM preserves defaults on omitted fields
+    let parsed =
+        CalibrationConfig::from_json_str("\u{feff}{\"eta_bw_cpu_simd\": 0.88, \"decode_launch_overhead_ms\": 1.0}")
+            .unwrap();
+    assert_eq!(parsed.eta_bw_cpu_simd, 0.88);
+    assert_eq!(parsed.eta_bw_gpu_discrete, CalibrationConfig::default().eta_bw_gpu_discrete);
+    assert_eq!(parsed.decode_launch_overhead_ms, 1.0);
+
+    // Unknown field, out-of-range efficiency, negative latency, inverted overhead bounds fail loudly
+    assert!(CalibrationConfig::from_json_str("{\"eta_bw_cpu\": 0.8}").is_err());
+    assert!(CalibrationConfig::from_json_str("{\"eta_bw_cpu_simd\": 1.2}").is_err());
+    assert!(CalibrationConfig::from_json_str("{\"eta_bw_cpu_simd\": 0.0}").is_err());
+    assert!(CalibrationConfig::from_json_str("{\"decode_launch_overhead_ms\": -0.5}").is_err());
+    assert!(CalibrationConfig::from_json_str("{\"tau_override\": 0.1}").is_err());
+    assert!(
+        CalibrationConfig::from_json_str(
+            "{\"overhead_cpu\": {\"min_gib\": 2.0, \"max_gib\": 1.0}}"
+        )
+        .is_err()
+    );
+
+    // Verify launch floor math: 100 tok/s (10 ms) + 10 ms launch = 50 tok/s (20 ms)
+    assert!(approx_eq(apply_decode_launch_overhead(100.0, 0.010), 50.0, 1e-9));
+    assert_eq!(apply_decode_launch_overhead(100.0, 0.0), 100.0);
+
+    // LPR solver respects launch overhead: if target period (33.3 ms for 30 t/s) <= launch (50 ms), cap is 0
+    let mut strict_cfg = CalibrationConfig::default();
+    strict_cfg.decode_launch_overhead_ms = 50.0;
+    let tier = evaluate_tier(
+        LprTier::Realtime,
+        24 * GIB,
+        800e9,
+        100e12,
+        None,
+        BackendKind::DiscreteGpu,
+        LprBaseline::v1_0(),
+        &strict_cfg,
+    );
+    assert_eq!(tier.p_bw_b, 0.0);
+    assert_eq!(tier.max_params_b, 0.0);
+}
+
+#[test]
+fn hybrid_moe_offload_models_ncmoe_and_beats_uniform_ngl_when_skeleton_fits() {
+    let cfg = CalibrationConfig::default();
+    let snap = profile_rtx_4060_8gb(); // 8 GiB VRAM, 32+ GiB RAM
+    let qwen3_moe = model_qwen3_30b_a3b_moe(); // 30.532B tot, 3.3B act, 28.991B routed, 1.812B act routed
+
+    let gpu_req = estimate_memory_requirement(
+        &qwen3_moe,
+        QuantFormat::Q4_K_M,
+        4096,
+        KvCacheDtype::F16,
+        BackendKind::DiscreteGpu,
+        &cfg,
+    );
+    let mem = snap.hardware.memory_accounting(Some(0));
+    let k = min_cpu_moe_layers(&qwen3_moe, QuantFormat::Q4_K_M, &gpu_req, mem.gpu_usable_vram_bytes)
+        .expect("non-routed skeleton of Qwen3-30B-A3B fits easily in 8 GiB VRAM");
+    assert!(k > 0 && k < 48, "expected partial -ncmoe K in 1..=47, got {k}");
+
+    let gpu = &snap.hardware.gpus[0];
+    let gb = &snap.gpu_benches[0];
+    let gpu_bw = effective_gpu_bandwidth_bytes_per_sec(gpu, gb, &cfg);
+    let gpu_c = effective_gpu_prefill_flops_per_sec(gpu, gb, &cfg);
+    let cpu_bw = effective_cpu_bandwidth_bytes_per_sec(&snap.cpu_bench, &cfg);
+    let cpu_c = effective_cpu_prefill_flops_per_sec(&snap.cpu_bench, &cfg);
+
+    let tps_ncmoe = decode_tps_moe_offload(
+        &qwen3_moe,
+        QuantFormat::Q4_K_M,
+        2048,
+        KvCacheDtype::F16,
+        k,
+        gpu_bw,
+        gpu_c,
+        cpu_bw,
+        cpu_c,
+        &cfg,
+    );
+    let pf_ncmoe = estimate_prefill_moe_offload(
+        &qwen3_moe,
+        QuantFormat::Q4_K_M,
+        1024,
+        KvCacheDtype::F16,
+        k,
+        gpu_bw,
+        gpu_c,
+        gb.thermal_stability_ratio,
+        cpu_bw,
+        cpu_c,
+        snap.cpu_bench.thermal_stability_ratio,
+        &cfg,
+    );
+    assert!(tps_ncmoe > 0.0 && pf_ncmoe.ttft_seconds.unwrap() > 0.0);
+
+    // evaluate_model chooses HybridMoeOffload over uniform HybridLayerSplit (-ngl) because
+    // keeping attention/shared/embeddings on GPU leaves fewer active bytes on CPU RAM.
+    let eval = evaluate_model(
+        "Qwen/Qwen3-30B-A3B",
+        &qwen3_moe,
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        &snap,
+        Some(0),
+        &cfg,
+    );
+    assert_eq!(
+        eval.placement,
+        ExecutionPlacement::HybridMoeOffload {
+            cpu_moe_layers: k,
+            total_moe_layers: 48,
+        }
+    );
+    assert_eq!(eval.placement.recommended_ncmoe(), Some(k));
+    assert_eq!(eval.placement.recommended_ngl(49), Some(49));
+}
+
+#[test]
+fn evaluate_system_lpr_includes_all_benchmarked_gpus_when_multiple_present() {
+    let mut snap = profile_rtx_4060_8gb();
+    let dgpu_name = snap.hardware.gpus[0].name.clone();
+    let igpu = GpuAdapterInfo {
+        id: "igpu-test".to_owned(),
+        adapter_luid: None,
+        name: "AMD Radeon 780M".to_owned(),
+        vendor: GpuVendor::Amd,
+        vendor_id: 0x1002,
+        device_id: 0x15BF,
+        memory_arch: GpuMemoryArchitecture::UnifiedUma,
+        compute_class: GpuComputeClass::ModernUmaIgpu,
+        dedicated_vram_bytes: 512 * MIB,
+        shared_system_memory_bytes: 8 * GIB,
+        local_budget_bytes: 6 * GIB,
+        local_current_usage_bytes: 0,
+        non_local_budget_bytes: 0,
+        is_high_performance_preferred: false,
+    };
+    snap.hardware.gpus.push(igpu);
+    snap.gpu_benches.push(GpuBenchmarkResult {
+        adapter_id: "igpu-test".to_owned(),
+        vram_bandwidth_gb_s: 60.0,
+        fp32_gflops: 4500.0,
+        pcie_h2d_gb_s: None,
+        pcie_d2h_gb_s: None,
+        buffer_size_bytes: 192 * MIB,
+        thermal_stability_ratio: Some(0.95),
+    });
+
+    let rep = evaluate_system_lpr(&snap, Some(0), LprBaseline::v1_0(), &CalibrationConfig::default());
+    let all_names: Vec<&str> = std::iter::once(&rep.primary_path)
+        .chain(rep.alternative_paths.iter())
+        .map(|p| p.device_name.as_str())
+        .collect();
+    assert_eq!(all_names.len(), 3, "expected dGPU + iGPU + CPU paths");
+    assert!(all_names.contains(&dgpu_name.as_str()));
+    assert!(all_names.contains(&"AMD Radeon 780M"));
 }

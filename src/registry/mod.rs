@@ -9,7 +9,9 @@
 
 use crate::engine::lpr::{LprTier, ModelEvaluation, evaluate_model};
 use crate::engine::quant::{KvCacheDtype, QuantFormat};
-use crate::engine::roofline::{CalibrationConfig, ExecutionPlacement, KvCacheSpec, ModelSpec};
+use crate::engine::roofline::{
+    CalibrationConfig, ExecutionPlacement, KvCacheSpec, ModelSpec, MoeRoutingSpec,
+};
 use crate::platform::SystemBenchmarkSnapshot;
 use serde::{Deserialize, Serialize};
 
@@ -92,6 +94,9 @@ pub struct ModelEntry {
     pub tied_embeddings: bool,
     /// Exact KV cache attention layout (`standard_gqa`, `interleaved_swa`, or `mla`).
     pub kv_attention: KvAttentionConfig,
+    /// Optional HF `config.json`-verified routed-expert breakdown for sparse MoE `--n-cpu-moe`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moe_routing: Option<MoeRoutingSpec>,
 }
 
 impl ModelEntry {
@@ -134,6 +139,7 @@ impl ModelEntry {
             kv_spec,
             vocab_size: self.vocab_size,
             tied_embeddings: self.tied_embeddings,
+            moe_routing: self.moe_routing,
         }
     }
 }

@@ -60,11 +60,18 @@ impl From<GpuMemoryArchitecture> for BackendKind {
 /// Formula (`docs/research_models_and_math.md` §2.3):
 /// `M_overhead(GiB) = clamp(base_gib + per_billion_gib * P_B, min_gib, max_gib)`
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct OverheadProfile {
     pub base_gib: f64,
     pub per_billion_gib: f64,
     pub min_gib: f64,
     pub max_gib: f64,
+}
+
+impl Default for OverheadProfile {
+    fn default() -> Self {
+        Self::DISCRETE_GPU
+    }
 }
 
 impl OverheadProfile {
@@ -126,6 +133,7 @@ impl OverheadProfile {
 /// Configurable empirical Roofline calibration coefficients grounded in primary `llama-bench`
 /// runs (`docs/research_models_and_math.md` §2.3, §4.2, §4.3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct CalibrationConfig {
     // --- Decode bandwidth efficiency `eta_bw` relative to measured STREAM Triad (`BW_meas`) ---
     /// Discrete GPU decode bandwidth utilization vs measured VRAM STREAM Triad (`0.85`).
@@ -176,6 +184,9 @@ pub struct CalibrationConfig {
     pub wddm_page_fault_latency_ms: f64,
     /// Fallback unidirectional PCIe bandwidth in **decimal GB/s** if PCIe H2D/D2H was not measured (`12.5 GB/s`).
     pub default_pcie_gb_s: f64,
+    /// Optional per-token decode kernel-launch / framework overhead floor in **milliseconds**.
+    /// Defaults to `0.0` (no uncalibrated magic constant assumed); configurable via `--calibration`.
+    pub decode_launch_overhead_ms: f64,
 
     // --- Runtime memory reserve (`M_overhead`) ---
     pub overhead_dgpu: OverheadProfile,
@@ -206,6 +217,7 @@ impl Default for CalibrationConfig {
             wddm_pcie_spill_efficiency: 0.60,
             wddm_page_fault_latency_ms: 2.0,
             default_pcie_gb_s: 12.5,
+            decode_launch_overhead_ms: 0.0,
             overhead_dgpu: OverheadProfile::DISCRETE_GPU,
             overhead_igpu_uma: OverheadProfile::UNIFIED_UMA_GPU,
             overhead_cpu: OverheadProfile::CPU_ONLY,
@@ -288,6 +300,106 @@ impl CalibrationConfig {
     #[must_use]
     pub fn wddm_page_fault_latency_seconds(&self) -> f64 {
         sanitize_non_neg(self.wddm_page_fault_latency_ms) / 1_000.0
+    }
+
+    /// Returns optional per-token decode launch overhead floor in **seconds**.
+    #[must_use]
+    pub fn decode_launch_overhead_seconds(&self) -> f64 {
+        sanitize_non_neg(self.decode_launch_overhead_ms) / 1_000.0
+    }
+
+    /// Validates all fields of a user-supplied [`CalibrationConfig`] (rejecting NaN/Inf, out-of-range
+    /// efficiencies, negative latencies, or inverted overhead bounds).
+    pub fn validate(&self) -> Result<(), String> {
+        let unit_fields = [
+            ("eta_bw_gpu_discrete", self.eta_bw_gpu_discrete),
+            ("eta_bw_gpu_integrated_modern", self.eta_bw_gpu_integrated_modern),
+            ("eta_bw_gpu_integrated_default", self.eta_bw_gpu_integrated_default),
+            ("eta_bw_gpu_integrated_legacy", self.eta_bw_gpu_integrated_legacy),
+            ("eta_bw_cpu_simd", self.eta_bw_cpu_simd),
+            ("eta_comp_cpu_int8", self.eta_comp_cpu_int8),
+            ("wddm_pcie_spill_efficiency", self.wddm_pcie_spill_efficiency),
+        ];
+        for (name, val) in unit_fields {
+            if !val.is_finite() || val <= 0.0 || val > 1.0 {
+                return Err(format!(
+                    "calibration field `{name}` must be finite in (0.0, 1.0], got {val}"
+                ));
+            }
+        }
+
+        let non_neg_fields = [
+            ("k_comp_nvidia_tensor", self.k_comp_nvidia_tensor),
+            ("k_comp_amd_rdna_discrete", self.k_comp_amd_rdna_discrete),
+            ("k_comp_intel_xmx", self.k_comp_intel_xmx),
+            ("k_comp_modern_uma_igpu", self.k_comp_modern_uma_igpu),
+            ("k_comp_legacy_non_matrix", self.k_comp_legacy_non_matrix),
+            ("k_comp_generic_discrete", self.k_comp_generic_discrete),
+            ("k_comp_generic_integrated", self.k_comp_generic_integrated),
+            ("k_comp_cpu_vs_fp32", self.k_comp_cpu_vs_fp32),
+            ("hybrid_sync_latency_ms", self.hybrid_sync_latency_ms),
+            ("wddm_page_fault_latency_ms", self.wddm_page_fault_latency_ms),
+            ("default_pcie_gb_s", self.default_pcie_gb_s),
+            ("decode_launch_overhead_ms", self.decode_launch_overhead_ms),
+        ];
+        for (name, val) in non_neg_fields {
+            if !val.is_finite() || val < 0.0 {
+                return Err(format!(
+                    "calibration field `{name}` must be finite and >= 0.0, got {val}"
+                ));
+            }
+        }
+
+        if let Some(tau) = self.tau_override
+            && (!tau.is_finite() || !(TAU_MIN..=TAU_MAX).contains(&tau))
+        {
+            return Err(format!(
+                "calibration field `tau_override` must be finite in [{TAU_MIN}, {TAU_MAX}], got {tau}"
+            ));
+        }
+
+        for (label, prof) in [
+            ("overhead_dgpu", self.overhead_dgpu),
+            ("overhead_igpu_uma", self.overhead_igpu_uma),
+            ("overhead_cpu", self.overhead_cpu),
+        ] {
+            for (sub, val) in [
+                ("base_gib", prof.base_gib),
+                ("per_billion_gib", prof.per_billion_gib),
+                ("min_gib", prof.min_gib),
+                ("max_gib", prof.max_gib),
+            ] {
+                if !val.is_finite() || val < 0.0 {
+                    return Err(format!(
+                        "calibration field `{label}.{sub}` must be finite and >= 0.0, got {val}"
+                    ));
+                }
+            }
+            if prof.min_gib > prof.max_gib {
+                return Err(format!(
+                    "calibration field `{label}` has min_gib ({}) > max_gib ({})",
+                    prof.min_gib, prof.max_gib
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Parses a partial or full JSON calibration override (UTF-8 BOM safe) and validates all fields.
+    pub fn from_json_str(raw: &str) -> Result<Self, String> {
+        let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+        let cfg: Self = serde_json::from_str(stripped)
+            .map_err(|e| format!("invalid calibration JSON: {e}"))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    /// Reads and validates a partial or full JSON calibration override file from disk.
+    pub fn from_json_file(path: &std::path::Path) -> Result<Self, String> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("failed to read calibration file '{}': {e}", path.display()))?;
+        Self::from_json_str(&raw)
     }
 }
 
@@ -484,6 +596,33 @@ pub fn canonical_kv_bytes_per_sqrt_pb(context_tokens: u32, kv_dtype: KvCacheDtyp
         * (context_tokens as f64)
 }
 
+/// Exact primary-source-verified routed-expert breakdown for sparse MoE models, enabling
+/// analytical `llama.cpp` `--n-cpu-moe` (`-ncmoe K`) expert-offload modeling.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MoeRoutingSpec {
+    /// Number of transformer layers containing routed MoE experts (excluding leading dense layers).
+    pub moe_layers: u32,
+    /// Total routed-expert parameter count across all `moe_layers` in decimal billions.
+    pub routed_expert_params_b: f64,
+    /// Active routed-expert parameters read per token across all `moe_layers` in decimal billions.
+    pub active_routed_params_b: f64,
+}
+
+impl MoeRoutingSpec {
+    /// Returns true if the routed-expert metadata is finite and physically consistent.
+    #[must_use]
+    pub fn is_valid(self, total_params_b: f64, active_params_b: f64) -> bool {
+        self.moe_layers > 0
+            && self.routed_expert_params_b.is_finite()
+            && self.active_routed_params_b.is_finite()
+            && self.routed_expert_params_b > 0.0
+            && self.active_routed_params_b > 0.0
+            && self.active_routed_params_b <= self.routed_expert_params_b
+            && self.routed_expert_params_b <= total_params_b
+            && self.active_routed_params_b <= active_params_b
+    }
+}
+
 /// Architectural geometry of a concrete or abstract LLM model for memory & Roofline evaluation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelSpec {
@@ -505,6 +644,9 @@ pub struct ModelSpec {
     pub vocab_size: u32,
     /// Whether `token_embd.weight` and `output.weight` are tied.
     pub tied_embeddings: bool,
+    /// Optional primary-source-verified routed-expert breakdown for sparse MoE `--n-cpu-moe` offload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moe_routing: Option<MoeRoutingSpec>,
 }
 
 impl ModelSpec {
@@ -521,6 +663,7 @@ impl ModelSpec {
             kv_spec: KvCacheSpec::CanonicalGqaCurve { total_params_b: p },
             vocab_size: 0,
             tied_embeddings: false,
+            moe_routing: None,
         }
     }
 
@@ -819,6 +962,12 @@ pub enum ExecutionPlacement {
         gpu_layers: u32,
         total_offloadable_layers: u32,
     },
+    /// Analytical `llama.cpp` `-ncmoe K` offload keeping attention/KV/dense/shared weights on
+    /// discrete GPU VRAM and moving `K` layers' routed MoE experts to host System RAM.
+    HybridMoeOffload {
+        cpu_moe_layers: u32,
+        total_moe_layers: u32,
+    },
     /// Model does not fit within available physical memory pools.
     DoesNotFit,
 }
@@ -840,6 +989,17 @@ impl ExecutionPlacement {
                     (gpu_layers as f64 / total_offloadable_layers as f64).clamp(0.0, 1.0)
                 }
             }
+            Self::HybridMoeOffload {
+                cpu_moe_layers,
+                total_moe_layers,
+            } => {
+                if total_moe_layers == 0 {
+                    0.0
+                } else {
+                    let gpu_moe = total_moe_layers.saturating_sub(cpu_moe_layers);
+                    (gpu_moe as f64 / total_moe_layers as f64).clamp(0.0, 1.0)
+                }
+            }
         }
     }
 
@@ -847,7 +1007,7 @@ impl ExecutionPlacement {
     #[must_use]
     pub const fn recommended_ngl(self, total_offloadable_layers: u32) -> Option<u32> {
         match self {
-            Self::PureVram | Self::UnifiedUmaGpu => {
+            Self::PureVram | Self::UnifiedUmaGpu | Self::HybridMoeOffload { .. } => {
                 if total_offloadable_layers > 0 {
                     Some(total_offloadable_layers)
                 } else {
@@ -858,6 +1018,290 @@ impl ExecutionPlacement {
             Self::HybridLayerSplit { gpu_layers, .. } => Some(gpu_layers),
             Self::DoesNotFit => None,
         }
+    }
+
+    /// Recommended `llama.cpp` `--n-cpu-moe` (`-ncmoe`) value when [`HybridMoeOffload`](Self::HybridMoeOffload).
+    #[must_use]
+    pub const fn recommended_ncmoe(self) -> Option<u32> {
+        match self {
+            Self::HybridMoeOffload { cpu_moe_layers, .. } => Some(cpu_moe_layers),
+            _ => None,
+        }
+    }
+}
+
+/// Applies optional additive per-token decode launch overhead (`T_tok = 1 / tps + launch_seconds`).
+#[must_use]
+pub fn apply_decode_launch_overhead(tps: f64, launch_seconds: f64) -> f64 {
+    let clean_tps = sanitize_non_neg(tps);
+    let clean_launch = sanitize_non_neg(launch_seconds);
+    if clean_tps == 0.0 {
+        return 0.0;
+    }
+    if clean_launch == 0.0 {
+        return clean_tps;
+    }
+    let t_tok = (1.0 / clean_tps) + clean_launch;
+    if t_tok > 0.0 && t_tok.is_finite() {
+        1.0 / t_tok
+    } else {
+        0.0
+    }
+}
+
+/// Computes minimum `llama.cpp` `--n-cpu-moe` (`1..=moe_layers`) so non-routed weights, KV cache,
+/// GPU runtime reserve, and remaining routed-expert layers fit strictly inside discrete GPU VRAM.
+///
+/// Returns `None` if the model lacks valid [`MoeRoutingSpec`], already fits fully in VRAM, or
+/// cannot fit its attention/dense/KV/reserve skeleton even with all MoE experts on CPU.
+#[must_use]
+pub fn min_cpu_moe_layers(
+    model: &ModelSpec,
+    quant: QuantFormat,
+    gpu_req: &MemoryRequirement,
+    gpu_usable_vram_bytes: u64,
+) -> Option<u32> {
+    let routing = model.moe_routing?;
+    if !routing.is_valid(
+        model.effective_total_params_b(),
+        model.effective_active_params_b(),
+    ) || gpu_usable_vram_bytes == 0
+        || gpu_req.total_required_bytes <= gpu_usable_vram_bytes
+    {
+        return None;
+    }
+    let routed_total_bytes = quant.effective_bytes_per_param()
+        * PARAMS_PER_BILLION
+        * routing.routed_expert_params_b;
+    let routed_total_u64 = f64_to_u64_bytes(routed_total_bytes).min(gpu_req.weights_bytes);
+    let non_routed_gpu_bytes = gpu_req.total_required_bytes.saturating_sub(routed_total_u64);
+    if non_routed_gpu_bytes > gpu_usable_vram_bytes || routed_total_bytes <= 0.0 {
+        return None;
+    }
+    let deficit_bytes = gpu_req
+        .total_required_bytes
+        .saturating_sub(gpu_usable_vram_bytes) as f64;
+    let bytes_per_moe_layer = routed_total_bytes / (routing.moe_layers as f64);
+    let needed = (deficit_bytes / bytes_per_moe_layer).ceil() as u32;
+    Some(needed.clamp(1, routing.moe_layers))
+}
+
+/// Analytical serial decode throughput (`tok/s`) for `llama.cpp` `--n-cpu-moe K`.
+///
+/// Attention, KV cache, dense layers, shared experts, embeddings, and `(M - K)` layers' active
+/// routed experts run on GPU VRAM; `K` layers' active routed experts stream from System RAM.
+/// Uses `1 * hybrid_sync_latency_ms` as an optimistic analytical floor (pending paired dGPU
+/// `llama-bench -ncmoe` calibration) plus optional `decode_launch_overhead_ms`.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn decode_tps_moe_offload(
+    model: &ModelSpec,
+    quant: QuantFormat,
+    kv_eval_tokens: u32,
+    kv_dtype: KvCacheDtype,
+    cpu_moe_layers: u32,
+    effective_gpu_bw_bytes_per_sec: f64,
+    effective_gpu_compute_flops_per_sec: f64,
+    effective_cpu_bw_bytes_per_sec: f64,
+    effective_cpu_compute_flops_per_sec: f64,
+    config: &CalibrationConfig,
+) -> f64 {
+    let Some(routing) = model.moe_routing else {
+        return 0.0;
+    };
+    if !routing.is_valid(
+        model.effective_total_params_b(),
+        model.effective_active_params_b(),
+    ) {
+        return 0.0;
+    }
+    let k = cpu_moe_layers.min(routing.moe_layers);
+    let bw_gpu = sanitize_non_neg(effective_gpu_bw_bytes_per_sec);
+    let c_gpu = sanitize_non_neg(effective_gpu_compute_flops_per_sec);
+    let bw_cpu = sanitize_non_neg(effective_cpu_bw_bytes_per_sec);
+    let c_cpu = sanitize_non_neg(effective_cpu_compute_flops_per_sec);
+    if k == 0 {
+        let base = decode_tps_single_device(model, quant, kv_eval_tokens, kv_dtype, bw_gpu, c_gpu);
+        return apply_decode_launch_overhead(base, config.decode_launch_overhead_seconds());
+    }
+    if bw_gpu == 0.0 || c_gpu == 0.0 || bw_cpu == 0.0 || c_cpu == 0.0 {
+        return 0.0;
+    }
+
+    let cpu_frac = (k as f64) / (routing.moe_layers as f64);
+    let active_routed_bytes = quant.effective_bytes_per_param()
+        * PARAMS_PER_BILLION
+        * routing.active_routed_params_b;
+    let total_read = decode_bytes_per_token_f64(model, quant, kv_eval_tokens, kv_dtype);
+    let cpu_read = (cpu_frac * active_routed_bytes).min(total_read);
+    let gpu_read = (total_read - cpu_read).max(0.0);
+
+    let total_flops = decode_flops_per_token(model, kv_eval_tokens);
+    let cpu_flops =
+        (cpu_frac * 2.0 * routing.active_routed_params_b * PARAMS_PER_BILLION).min(total_flops);
+    let gpu_flops = (total_flops - cpu_flops).max(0.0);
+
+    let t_gpu = (gpu_read / bw_gpu).max(gpu_flops / c_gpu);
+    let t_cpu = (cpu_read / bw_cpu).max(cpu_flops / c_cpu);
+    let t_sync = config.hybrid_sync_latency_seconds();
+    let t_tok = t_gpu + t_cpu + t_sync + config.decode_launch_overhead_seconds();
+    if t_tok > 0.0 && t_tok.is_finite() {
+        1.0 / t_tok
+    } else {
+        0.0
+    }
+}
+
+/// Analytical Roofline TTFT estimate for `llama.cpp` `--n-cpu-moe K`.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_prefill_moe_offload(
+    model: &ModelSpec,
+    quant: QuantFormat,
+    prompt_tokens: u32,
+    kv_dtype: KvCacheDtype,
+    cpu_moe_layers: u32,
+    effective_gpu_bw_bytes_per_sec: f64,
+    effective_gpu_compute_flops_per_sec: f64,
+    gpu_thermal_stability_ratio: Option<f64>,
+    effective_cpu_bw_bytes_per_sec: f64,
+    effective_cpu_compute_flops_per_sec: f64,
+    cpu_thermal_stability_ratio: Option<f64>,
+    config: &CalibrationConfig,
+) -> PrefillEstimate {
+    let Some(routing) = model.moe_routing else {
+        return estimate_prefill_single_device(
+            model,
+            quant,
+            prompt_tokens,
+            kv_dtype,
+            effective_gpu_bw_bytes_per_sec,
+            effective_gpu_compute_flops_per_sec,
+            gpu_thermal_stability_ratio,
+            config,
+        );
+    };
+    if !routing.is_valid(
+        model.effective_total_params_b(),
+        model.effective_active_params_b(),
+    ) {
+        return estimate_prefill_single_device(
+            model,
+            quant,
+            prompt_tokens,
+            kv_dtype,
+            effective_gpu_bw_bytes_per_sec,
+            effective_gpu_compute_flops_per_sec,
+            gpu_thermal_stability_ratio,
+            config,
+        );
+    }
+
+    let k = cpu_moe_layers.min(routing.moe_layers);
+    let tau_gpu = resolve_prefill_tau(prompt_tokens, gpu_thermal_stability_ratio, config);
+    let tau_cpu = resolve_prefill_tau(prompt_tokens, cpu_thermal_stability_ratio, config);
+    if k == 0 {
+        return estimate_prefill_single_device(
+            model,
+            quant,
+            prompt_tokens,
+            kv_dtype,
+            effective_gpu_bw_bytes_per_sec,
+            effective_gpu_compute_flops_per_sec,
+            gpu_thermal_stability_ratio,
+            config,
+        );
+    }
+    if prompt_tokens == 0 {
+        return PrefillEstimate {
+            ttft_seconds: Some(0.0),
+            prefill_tps: 0.0,
+            compute_time_seconds: 0.0,
+            memory_time_seconds: 0.0,
+            tau_applied: tau_gpu,
+            regime: RooflineRegime::HybridSerial,
+        };
+    }
+
+    let bw_gpu = sanitize_non_neg(effective_gpu_bw_bytes_per_sec);
+    let c_gpu = sanitize_non_neg(effective_gpu_compute_flops_per_sec);
+    let bw_cpu = sanitize_non_neg(effective_cpu_bw_bytes_per_sec);
+    let c_cpu = sanitize_non_neg(effective_cpu_compute_flops_per_sec);
+    if bw_gpu == 0.0 || c_gpu == 0.0 || bw_cpu == 0.0 || c_cpu == 0.0 {
+        return PrefillEstimate {
+            ttft_seconds: None,
+            prefill_tps: 0.0,
+            compute_time_seconds: 0.0,
+            memory_time_seconds: 0.0,
+            tau_applied: tau_gpu,
+            regime: RooflineRegime::Unrunnable,
+        };
+    }
+
+    let cpu_frac = (k as f64) / (routing.moe_layers as f64);
+    let n_ubatches = prefill_ubatch_count(prompt_tokens, config.prefill_ubatch_tokens);
+    let total_flops = prefill_total_flops(model, prompt_tokens);
+    let cpu_flops = (cpu_frac
+        * 2.0
+        * routing.active_routed_params_b
+        * PARAMS_PER_BILLION
+        * (prompt_tokens as f64))
+        .min(total_flops);
+    let gpu_flops = (total_flops - cpu_flops).max(0.0);
+
+    let total_mem_bytes = prefill_memory_bytes_f64(
+        model,
+        quant,
+        prompt_tokens,
+        kv_dtype,
+        config.prefill_ubatch_tokens,
+    );
+    let cpu_routed_pass_bytes = quant.effective_bytes_per_param()
+        * PARAMS_PER_BILLION
+        * routing.active_routed_params_b
+        * cpu_frac;
+    let cpu_mem_bytes = (cpu_routed_pass_bytes * n_ubatches).min(total_mem_bytes);
+    let gpu_mem_bytes = (total_mem_bytes - cpu_mem_bytes).max(0.0);
+
+    let t_comp_gpu = gpu_flops / (tau_gpu * c_gpu);
+    let t_mem_gpu = gpu_mem_bytes / bw_gpu;
+    let t_gpu = t_comp_gpu.max(t_mem_gpu);
+
+    let t_comp_cpu = cpu_flops / (tau_cpu * c_cpu);
+    let t_mem_cpu = cpu_mem_bytes / bw_cpu;
+    let t_cpu = t_comp_cpu.max(t_mem_cpu);
+
+    let t_sync = n_ubatches * config.hybrid_sync_latency_seconds();
+    let ttft = t_gpu + t_cpu + t_sync;
+    if !ttft.is_finite() {
+        return PrefillEstimate {
+            ttft_seconds: None,
+            prefill_tps: 0.0,
+            compute_time_seconds: 0.0,
+            memory_time_seconds: 0.0,
+            tau_applied: tau_gpu,
+            regime: RooflineRegime::Unrunnable,
+        };
+    }
+
+    let prefill_tps = if ttft > 0.0 {
+        (prompt_tokens as f64) / ttft
+    } else {
+        0.0
+    };
+    let gpu_weight = if total_flops > 0.0 {
+        gpu_flops / total_flops
+    } else {
+        1.0
+    };
+
+    PrefillEstimate {
+        ttft_seconds: Some(ttft),
+        prefill_tps,
+        compute_time_seconds: t_comp_gpu + t_comp_cpu,
+        memory_time_seconds: t_mem_gpu + t_mem_cpu + t_sync,
+        tau_applied: gpu_weight * tau_gpu + (1.0 - gpu_weight) * tau_cpu,
+        regime: RooflineRegime::HybridSerial,
     }
 }
 
