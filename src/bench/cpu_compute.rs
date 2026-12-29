@@ -5,6 +5,7 @@
 //!   (`vpmaddubsw` / `vpdpbusd`) inner loop with zero `i16` saturation (exact integer parity
 //!   across AVX-512 VNNI, AVX2, and scalar!).
 
+use super::median;
 use crate::engine::roofline::clamp_tau;
 use crate::platform::{CpuBenchConfig, DECIMAL_GIGA, PlatformError};
 use std::hint::black_box;
@@ -102,7 +103,7 @@ pub fn make_fp32_tiles() -> ([f32; 8], [f32; 8]) {
 }
 
 /// Builds deterministic L1-resident Q4-weight (`u8` in `0..=15`) and INT8-activation (`i8` in
-/// `-64..=63`) tile buffers guaranteeing zero `i16` saturation across 4-way `vpmaddubsw` sums.
+/// `-64..=62`) tile buffers guaranteeing zero `i16` saturation across 4-way `vpmaddubsw` sums.
 #[must_use]
 pub fn make_int8_q4_tiles() -> ([[u8; INT8_TILE_LEN]; INT8_TILE_ROWS], [i8; INT8_TILE_LEN]) {
     let mut weights = [[0u8; INT8_TILE_LEN]; INT8_TILE_ROWS];
@@ -377,20 +378,6 @@ where
     iters
 }
 
-fn median(values: &[f64]) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let mid = sorted.len() / 2;
-    if sorted.len() % 2 == 1 {
-        sorted[mid]
-    } else {
-        0.5 * (sorted[mid - 1] + sorted[mid])
-    }
-}
-
 // ============================================================================
 // FP32 FMA Kernels (AVX-512F -> AVX2+FMA -> Scalar)
 // ============================================================================
@@ -446,6 +433,10 @@ pub fn fp32_fma_scalar(decay: &[f32; 8], bias: &[f32; 8], iters: u64) -> f32 {
 
 /// AVX2 + FMA FP32 compute kernel holding 8 independent YMM accumulators + 2 operand YMMs
 /// (`10 <= 16` live YMM registers -> zero register spills, saturating both FMA pipes!).
+///
+/// # Safety
+/// Caller must ensure the current CPU supports the `avx2` and `fma` target features
+/// (e.g., via `std::arch::is_x86_feature_detected!("avx2")` and `"fma"`).
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2", enable = "fma")]
 pub unsafe fn fp32_fma_avx2_fma(decay: &[f32; 8], bias: &[f32; 8], iters: u64) -> f32 {
@@ -502,6 +493,10 @@ pub unsafe fn fp32_fma_avx2_fma(decay: &[f32; 8], bias: &[f32; 8], iters: u64) -
 
 /// AVX-512F FP32 compute kernel holding all 128 floats in 8 independent ZMM accumulators
 /// (`10 <= 32` live ZMM registers -> zero register spills).
+///
+/// # Safety
+/// Caller must ensure the current CPU supports the `avx512f` target feature
+/// (e.g., via `std::arch::is_x86_feature_detected!("avx512f")`).
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 pub unsafe fn fp32_fma_avx512(decay: &[f32; 8], bias: &[f32; 8], iters: u64) -> f32 {
@@ -614,8 +609,12 @@ pub fn int8_q4_dot_scalar(
 /// AVX2 register-tiled Q4/INT8 dot-product kernel (`vpmaddubsw` 4-way i16 accumulation ->
 /// `vpmaddwd` -> `vpaddd`), matching `llama.cpp`'s `Q4_K x Q8_K` inner GEMM instruction mix.
 ///
-/// With `weights` in `0..=15` and `acts` in `-64..=63`, the 4-way `i16` partial sum is strictly
+/// With `weights` in `0..=15` and `acts` in `-64..=62`, the 4-way `i16` partial sum is strictly
 /// bounded within `[-7680, +7680] << 32767` (zero saturation -> bit-identical to scalar!).
+///
+/// # Safety
+/// Caller must ensure the current CPU supports the `avx2` target feature
+/// (e.g., via `std::arch::is_x86_feature_detected!("avx2")`).
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 pub unsafe fn int8_q4_dot_avx2(
@@ -726,6 +725,10 @@ pub unsafe fn int8_q4_dot_avx2(
 }
 
 /// AVX-512 VNNI Q4/INT8 dot-product kernel (`vpdpbusd`, 64 MACs = 128 OPs per instruction).
+///
+/// # Safety
+/// Caller must ensure the current CPU supports the `avx512f` and `avx512vnni` target features
+/// (e.g., via `std::arch::is_x86_feature_detected!("avx512f")` and `"avx512vnni"`).
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f", enable = "avx512vnni")]
 pub unsafe fn int8_q4_dot_avx512_vnni(

@@ -72,11 +72,11 @@ fn stream_simd_kernels_match_scalar_reference() {
             stream_triad_scalar(&mut a_scalar_buf[offset..offset + len], b, c, 3.0);
 
             // Sentinel guards before and after the slice must be untouched (zero OOB writes).
-            for i in 0..offset {
-                assert_eq!(a_simd_buf[i], sentinel, "leading sentinel clobbered (len={len}, off={offset})");
+            for &val in &a_simd_buf[..offset] {
+                assert_eq!(val, sentinel, "leading sentinel clobbered (len={len}, off={offset})");
             }
-            for i in (offset + len)..total {
-                assert_eq!(a_simd_buf[i], sentinel, "trailing sentinel clobbered (len={len}, off={offset})");
+            for &val in &a_simd_buf[(offset + len)..total] {
+                assert_eq!(val, sentinel, "trailing sentinel clobbered (len={len}, off={offset})");
             }
 
             let a_simd = &a_simd_buf[offset..offset + len];

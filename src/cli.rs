@@ -23,6 +23,12 @@ pub const MAX_CONTEXT_TOKENS: u32 = 1_048_576;
 pub const DEFAULT_CONTEXT_TOKENS: u32 = 4_096;
 /// Default prompt prefill length (`1024` tokens, capped at `context_tokens`).
 pub const DEFAULT_PROMPT_TOKENS: u32 = 1_024;
+/// Minimum concurrent KV cache slot count (`1`).
+pub const MIN_SLOTS: u32 = 1;
+/// Default concurrent KV cache slot count (`1`).
+pub const DEFAULT_SLOTS: u32 = 1;
+/// Maximum concurrent KV cache slot count (`128`).
+pub const MAX_SLOTS: u32 = 128;
 
 /// Target execution device selection parsed from `--device`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -57,6 +63,7 @@ pub struct CliOptions {
     pub prompt_tokens: Option<u32>,
     pub quant: QuantFormat,
     pub kv_quant: KvCacheDtype,
+    pub slots: u32,
     pub mode: BenchMode,
     pub explain: bool,
     pub device: DeviceSelection,
@@ -76,6 +83,7 @@ impl Default for CliOptions {
             prompt_tokens: None,
             quant: QuantFormat::Q4_K_M,
             kv_quant: KvCacheDtype::F16,
+            slots: DEFAULT_SLOTS,
             mode: BenchMode::Standard,
             explain: false,
             device: DeviceSelection::Auto,
@@ -243,6 +251,24 @@ fn parse_with_parser(mut parser: lexopt::Parser) -> Result<CliAction, CliError> 
                     ))
                 })?;
             }
+            Long("slots") => {
+                let raw: String = parser
+                    .value()
+                    .map_err(|e| CliError::new(e.to_string()))?
+                    .string()
+                    .map_err(|e| CliError::new(e.to_string()))?;
+                let slots = raw.parse::<u32>().map_err(|_| {
+                    CliError::new(format!(
+                        "invalid --slots value `{raw}`: expected an integer between {MIN_SLOTS} and {MAX_SLOTS}"
+                    ))
+                })?;
+                if !(MIN_SLOTS..=MAX_SLOTS).contains(&slots) {
+                    return Err(CliError::new(format!(
+                        "--slots value {slots} out of range (expected {MIN_SLOTS}..={MAX_SLOTS})"
+                    )));
+                }
+                opts.slots = slots;
+            }
             Long("prompt") => {
                 let raw: String = parser
                     .value()
@@ -387,7 +413,9 @@ OPTIONS:
     --prompt <TOKENS>    Prompt prefill length for TTFT (default: min(context, 1024), range: 1..=context)
     --quant <FORMAT>     Weight quantization: F16, Q8_0, Q6_K, Q4_K_M, Q3_K_M (default: Q4_K_M)
     --kv-quant <FORMAT>  KV cache precision: F16, Q8_0, Q4_0 (default: F16; matches llama.cpp -ctk/-ctv)
+    --slots <N>          Concurrent KV cache slots (default: 1, range: 1..=128; scales KV memory only)
     --quick              Fast screening benchmark (~2 s sustained CPU, ~0.8 s GPU)
+    --standard           Standard sustained benchmark (~6 s CPU, ~2.5 s GPU; default)
     --soak               Extended thermal soak benchmark (~45 s CPU, ~15 s GPU)
     --device <TARGET>    Target device: auto, cpu, or 0-based GPU index (default: auto)
     --all-gpus           Benchmark every detected hardware GPU and compare them together
@@ -428,6 +456,8 @@ mod tests {
             "q8_0",
             "--kv-quant",
             "q4_0",
+            "--slots",
+            "4",
             "--prompt",
             "2048",
             "--context",
@@ -448,6 +478,7 @@ mod tests {
                 prompt_tokens: Some(2048),
                 quant: QuantFormat::Q8_0,
                 kv_quant: KvCacheDtype::Q4_0,
+                slots: 4,
                 mode: BenchMode::Quick,
                 explain: true,
                 device: DeviceSelection::CpuOnly,
@@ -555,5 +586,19 @@ mod tests {
         assert!(parse_args_from(["--arch", "transformer"]).is_err());
         assert!(parse_args_from(["--family", "   "]).is_err());
         assert!(parse_args_from(["--calibration", ""]).is_err());
+
+        // --slots validation (1..=128)
+        assert_eq!(CliOptions::default().slots, 1);
+        assert_eq!(
+            parse_args_from(["--slots", "128"]).unwrap(),
+            CliAction::Run(CliOptions {
+                slots: 128,
+                ..CliOptions::default()
+            })
+        );
+        assert!(parse_args_from(["--slots", "0"]).is_err());
+        assert!(parse_args_from(["--slots", "129"]).is_err());
+        assert!(parse_args_from(["--slots", "abc"]).is_err());
+        assert!(parse_args_from(["--slots"]).is_err());
     }
 }

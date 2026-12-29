@@ -11,6 +11,7 @@
 //! - Full panic containment (`catch_unwind`) + `wgpu` error-scope handling so broken drivers or
 //!   headless/CPU-only environments degrade cleanly to CPU-only mode.
 
+use super::median;
 use crate::bench::cpu_compute::compute_thermal_tau;
 use crate::platform::windows::dxgi::{is_software_or_warp_adapter, parse_luid_id};
 use crate::platform::{
@@ -94,14 +95,13 @@ pub fn select_matching_adapter_index(
 ) -> Option<usize> {
     let target_luid = target.adapter_luid.or_else(|| parse_luid_id(&target.id));
 
-    if let Some(want_luid) = target_luid {
-        if let Some((idx, _)) = candidates
+    if let Some(want_luid) = target_luid
+        && let Some((idx, _)) = candidates
             .iter()
             .enumerate()
             .find(|(_, c)| !c.is_software_or_cpu && c.luid == Some(want_luid))
-        {
-            return Some(idx);
-        }
+    {
+        return Some(idx);
     }
 
     let want_name = target.name.trim().to_ascii_lowercase();
@@ -292,19 +292,13 @@ fn inspect_wgpu_adapter(adapter: &wgpu::Adapter) -> AdapterMatchCandidate {
 
     // SAFETY: `as_hal::<Dx12>()` holds an internal read lock on the DX12 HAL adapter;
     // `GetDesc1()` is a read-only COM query returning `DXGI_ADAPTER_DESC1` by value.
-    if let Some(hal_adapter) = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() } {
-        if let Ok(desc1) = unsafe { hal_adapter.raw_adapter().GetDesc1() } {
-            luid = Some((desc1.AdapterLuid.HighPart, desc1.AdapterLuid.LowPart));
-            let dxgi_name =
-                crate::platform::windows::dxgi::decode_utf16_nul(&desc1.Description);
-            if is_software_or_warp_adapter(
-                desc1.Flags,
-                desc1.VendorId,
-                desc1.DeviceId,
-                &dxgi_name,
-            ) {
-                is_sw = true;
-            }
+    if let Some(hal_adapter) = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() }
+        && let Ok(desc1) = unsafe { hal_adapter.raw_adapter().GetDesc1() }
+    {
+        luid = Some((desc1.AdapterLuid.HighPart, desc1.AdapterLuid.LowPart));
+        let dxgi_name = crate::platform::windows::dxgi::decode_utf16_nul(&desc1.Description);
+        if is_software_or_warp_adapter(desc1.Flags, desc1.VendorId, desc1.DeviceId, &dxgi_name) {
+            is_sw = true;
         }
     }
 
@@ -370,7 +364,7 @@ fn benchmark_gpu_dx12_inner(
     let buf_bytes = compute_gpu_bandwidth_buffer_bytes(
         config.target_buffer_bytes,
         target.usable_local_vram_bytes(),
-        u64::from(limits.max_storage_buffer_binding_size),
+        limits.max_storage_buffer_binding_size,
         limits.max_buffer_size,
         target.memory_arch,
         host_avail_phys_bytes,
@@ -389,7 +383,7 @@ fn benchmark_gpu_dx12_inner(
                 config,
             )?;
             check_uncaptured_error(&captured_error)?;
-            (Some(h2d), Some(d2h))
+            (h2d, d2h)
         }
         GpuMemoryArchitecture::UnifiedUma => (None, None),
     };
@@ -916,12 +910,24 @@ fn run_compute_bench(
     let start_window = Instant::now();
     let mut samples_gflops = Vec::with_capacity(min_samples.max(16));
 
+    const MAX_ZERO_DT_RETRIES: u32 = 8;
+    let mut zero_dt_retries = 0u32;
+
     loop {
         let dt = run_chunk(chunk_iters)?;
         if dt > 0.0 && dt.is_finite() {
+            zero_dt_retries = 0;
             let flops =
                 (COMPUTE_THREADS as f64) * (chunk_iters as f64) * (COMPUTE_FLOPS_PER_THREAD_ITER as f64);
             samples_gflops.push(flops / (dt * DECIMAL_GIGA));
+        } else {
+            zero_dt_retries += 1;
+            if zero_dt_retries >= MAX_ZERO_DT_RETRIES {
+                return Err(PlatformError::BenchmarkFailed(
+                    "GPU compute timer returned non-positive/non-finite elapsed time repeatedly"
+                        .to_owned(),
+                ));
+            }
         }
         // Dynamic TDR safeguard: halve chunk size if severe throttling pushes a chunk past 150 ms.
         if dt * 1_000.0 > 150.0 && chunk_iters > 1 {
@@ -957,7 +963,7 @@ fn run_pcie_transfer_bench(
     usable_local_vram_bytes: u64,
     max_buffer_bytes: u64,
     config: &GpuBenchConfig,
-) -> Result<(f64, f64), PlatformError> {
+) -> Result<(Option<f64>, Option<f64>), PlatformError> {
     let transfer_bytes = compute_pcie_transfer_bytes(
         config.pcie_transfer_bytes,
         usable_local_vram_bytes,
@@ -977,9 +983,9 @@ fn run_pcie_transfer_bench(
         // Write deterministic 1 MiB chunks into write-combined upload memory via `WriteOnly::copy_from_slice`.
         let chunk_bytes = (MIB as usize).min(view.len());
         let mut pattern_chunk = vec![0u8; chunk_bytes];
-        for (idx, dst) in pattern_chunk.chunks_exact_mut(4).enumerate() {
+        for (idx, dst) in pattern_chunk.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let word = (idx as u32).wrapping_mul(2654435761).to_le_bytes();
-            dst.copy_from_slice(&word);
+            *dst = word;
         }
         let mut off = 0usize;
         while off < view.len() {
@@ -1065,19 +1071,7 @@ fn run_pcie_transfer_bench(
     }
     readback_buf.unmap();
 
-    Ok((median(&h2d_samples), median(&d2h_samples)))
-}
-
-fn median(values: &[f64]) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let mid = sorted.len() / 2;
-    if sorted.len() % 2 == 1 {
-        sorted[mid]
-    } else {
-        0.5 * (sorted[mid - 1] + sorted[mid])
-    }
+    let h2d = (!h2d_samples.is_empty()).then(|| median(&h2d_samples));
+    let d2h = (!d2h_samples.is_empty()).then(|| median(&d2h_samples));
+    Ok((h2d, d2h))
 }

@@ -469,7 +469,8 @@ pub enum KvCacheSpec {
         /// Explicit `head_dim` from `config.json` (falling back to `hidden_size / H_q` only if absent).
         head_dim: u32,
     },
-    /// Interleaved Sliding-Window Attention (`llama_kv_cache_iswa`, Gemma 2 & Gemma 3):
+    /// Interleaved Sliding-Window Attention (`llama_kv_cache_iswa`, e.g., Gemma 2/3, Olmo 3,
+    /// EXAONE 4, Trinity-Mini):
     /// `M_KV(C) = 2 * num_kv_heads * head_dim * b_kv * (global_layers * C + local_layers * min(C, W))`.
     InterleavedSwa {
         global_layers: u32,
@@ -692,7 +693,7 @@ impl ModelSpec {
     }
 
     /// Total offloadable layer units in `llama.cpp` (`L + 1`: `L` transformer blocks + `output.weight`,
-    /// verified from `src/llama-model.cpp` line 1954). Returns `0` when `num_layers == 0`.
+    /// verified from `src/llama-model.cpp`). Returns `0` when `num_layers == 0`.
     #[must_use]
     pub const fn total_offloadable_layers(&self) -> u32 {
         if self.num_layers == 0 {
@@ -726,10 +727,30 @@ pub fn estimate_memory_requirement(
     backend: BackendKind,
     config: &CalibrationConfig,
 ) -> MemoryRequirement {
+    estimate_memory_requirement_for_slots(model, quant, context_tokens, kv_dtype, 1, backend, config)
+}
+
+/// Computes exact byte-level [`MemoryRequirement`] reserving `slots` concurrent KV cache windows
+/// of `context_tokens` each (`M_KV_total = slots * M_KV(context_tokens, kv_dtype)`).
+///
+/// Multiplies the byte footprint directly (never `context_tokens * slots`) so sliding-window
+/// [`KvCacheSpec::InterleavedSwa`] layers are never undercounted.
+#[must_use]
+pub fn estimate_memory_requirement_for_slots(
+    model: &ModelSpec,
+    quant: QuantFormat,
+    context_tokens: u32,
+    kv_dtype: KvCacheDtype,
+    slots: u32,
+    backend: BackendKind,
+    config: &CalibrationConfig,
+) -> MemoryRequirement {
     let total_p = model.effective_total_params_b();
     let weights_bytes =
         quant.weights_bytes_for_vocab(total_p, model.vocab_size, model.tied_embeddings);
-    let kv_cache_bytes = model.kv_spec.kv_cache_bytes(context_tokens, kv_dtype);
+    let slot_count = f64::from(slots.max(1));
+    let kv_cache_bytes =
+        f64_to_u64_bytes(model.kv_spec.kv_cache_bytes_f64(context_tokens, kv_dtype) * slot_count);
     let runtime_overhead_bytes = config
         .overhead_profile_for(backend)
         .overhead_bytes(total_p);

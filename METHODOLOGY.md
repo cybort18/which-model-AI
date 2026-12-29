@@ -28,8 +28,10 @@ Before evaluating any LLM, `which-model-ai` measures real sustained hardware per
 Total runtime memory required for a model of total parameters `P_total` (decimal billions, matching Hugging Face `safetensors.total`, text-only LLM parameters for multimodal checkpoints like Gemma 3) at quantization `Q`, context window `C`, KV dtype `b_kv`, and execution backend is:
 
 ```text
-M_req = M_weights(P_total, Q) + M_KV(C, b_kv, arch) + M_overhead(backend, P_total)
+M_req = M_weights(P_total, Q) + N * M_KV(C, b_kv, arch) + M_overhead(backend, P_total)
 ```
+
+For `--slots <N>` (`1..=128`, default `1`), `which-model-ai` multiplies the **byte-level** KV cache footprint directly (`N * M_KV(C, b_kv, arch)`) rather than passing `N * C` into the KV formula, ensuring `InterleavedSwa` sliding-window layers (`min(C, W)`) are never undercounted. Slot scaling affects memory capacity, layer offload (`-ngl` / `-ncmoe`), and WDDM spill assessment only; it does **not** model multi-user `vLLM` continuous-batching throughput. For `N > 1`, `--explain` emits `-c <u64(C) * u64(N)> -np <N>` for `llama-cli` / `llama-server`, because `llama-server` defaults to static per-slot partitioning when `-np` is explicit (passing `-kvu`/`--kv-unified` shares `-c` as a dynamic pool on `llama-server` only).
 
 ### 2.1 Verified File-Level GGUF Bitrates (`src/engine/quant.rs`)
 
@@ -70,7 +72,7 @@ Registry evaluations use each model's exact verified `config.json` attention geo
    M_KV_canonical(P_B, C) = 40.5 * sqrt(P_B) * 1024 * (b_kv / 2.0) * C   [bytes]
    ```
 
-Default KV cache element size is FP16 (`b_kv = 2.0` B/elem, matching `llama.cpp` default). `Q8_0` (`1.0625` B) and `Q4_0` (`0.5625` B) are supported internally in the engine.
+Default KV cache element size is FP16 (`b_kv = 2.0` B/elem, matching `llama.cpp` default). `Q8_0` (`1.0625` B) and `Q4_0` (`0.5625` B) are exposed via `--kv-quant <F16|Q8_0|Q4_0>` (since `v0.2.0`).
 
 ### 2.3 Runtime Overhead & Anti-Double-Counting Memory Accounting
 
@@ -103,8 +105,9 @@ During single-batch (`B = 1`) generation, every token streams active model weigh
 M_read(S_eval) = M_weights(P_active, Q) + M_KV(S_eval, b_kv, arch)
 FLOPs_dec      = 2 * P_active * 10^9 + 4 * L_eff(S_eval) * H_q * d_h
 TPS_decode     = min(BW_eff / M_read(S_eval), C_eff / FLOPs_dec)
+TPOT_ms        = 1000.0 / TPS_decode
 ```
-where `BW_eff = eta_bw * BW_meas` and `L_eff(S_eval) = L_global * S_eval + L_local * min(S_eval, W)` for ISWA (or `L * S_eval` otherwise).
+where `BW_eff = eta_bw * BW_meas` and `L_eff(S_eval) = L_global * S_eval + L_local * min(S_eval, W)` for ISWA (or `L * S_eval` otherwise). `TPOT_ms` (time per output token, `ms/tok`) is strictly single-stream (`B = 1`) and emitted as `tpot_ms` in `--json` only for fitting models with finite `TPS_decode > 0.0`.
 
 ### 3.2 Hybrid `-ngl` Offload vs. Windows WDDM Shared-Memory Spill
 

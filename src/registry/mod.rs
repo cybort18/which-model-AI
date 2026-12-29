@@ -7,7 +7,7 @@
 //! Trinity-Mini), Multi-head Latent Attention (`MLA`: DeepSeek-V2-Lite, GLM-4.7-Flash,
 //! DeepSeek-R1), vision/MTP-stripped text-backbone parameter counts, and sparse MoE active counts.
 
-use crate::engine::lpr::{LprTier, ModelEvaluation, evaluate_model};
+use crate::engine::lpr::{LprTier, ModelEvaluation, evaluate_model_for_slots};
 use crate::engine::quant::{KvCacheDtype, QuantFormat};
 use crate::engine::roofline::{
     CalibrationConfig, ExecutionPlacement, KvCacheSpec, ModelSpec, MoeRoutingSpec,
@@ -47,7 +47,8 @@ impl ModelArchitecture {
 pub enum KvAttentionConfig {
     /// Standard Dense or MoE GQA / MQA / MHA.
     StandardGqa,
-    /// Interleaved Sliding-Window Attention (`llama_kv_cache_iswa`, Gemma 2 & Gemma 3).
+    /// Interleaved Sliding-Window Attention (`llama_kv_cache_iswa`, e.g., Gemma 2/3, Olmo 3,
+    /// EXAONE 4, Trinity-Mini).
     InterleavedSwa {
         global_layers: u32,
         local_layers: u32,
@@ -263,13 +264,41 @@ impl ModelRegistry {
         kv_dtype: KvCacheDtype,
         config: &CalibrationConfig,
     ) -> Vec<EvaluatedModel> {
+        self.evaluate_all_with_slots(
+            snapshot,
+            gpu_index,
+            quant,
+            context_tokens,
+            prompt_tokens,
+            kv_dtype,
+            1,
+            config,
+        )
+    }
+
+    /// Evaluates every model in the registry reserving `slots` concurrent KV cache windows while
+    /// keeping decode throughput, TPOT, prefill TTFT, and `exceeds_native_context` strictly
+    /// single-stream (`1` active request).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_all_with_slots(
+        &self,
+        snapshot: &SystemBenchmarkSnapshot,
+        gpu_index: Option<usize>,
+        quant: QuantFormat,
+        context_tokens: u32,
+        prompt_tokens: u32,
+        kv_dtype: KvCacheDtype,
+        slots: u32,
+        config: &CalibrationConfig,
+    ) -> Vec<EvaluatedModel> {
         let kv_eval_tokens = Some(prompt_tokens.max(context_tokens / 2));
 
         self.models
             .iter()
             .map(|entry| {
                 let spec = entry.to_model_spec();
-                let evaluation = evaluate_model(
+                let evaluation = evaluate_model_for_slots(
                     entry.repo_id.clone(),
                     &spec,
                     quant,
@@ -277,6 +306,7 @@ impl ModelRegistry {
                     prompt_tokens,
                     kv_eval_tokens,
                     kv_dtype,
+                    slots,
                     snapshot,
                     gpu_index,
                     config,

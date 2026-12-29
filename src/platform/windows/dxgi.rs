@@ -112,7 +112,7 @@ pub fn classify_memory_architecture(
 
 /// Queries `D3D12_FEATURE_DATA_ARCHITECTURE::UMA` directly from D3D12 for `adapter`.
 ///
-/// Returns `Ok(Some(uma))` when D3D12 device creation succeeds, or `Ok(None)` if the adapter
+/// Returns `Some(uma)` when D3D12 device creation succeeds, or `None` if the adapter
 /// does not support D3D12 feature level 11.0 (e.g., very old DX11-only hardware).
 fn query_d3d12_uma(adapter: &IDXGIAdapter1) -> Option<bool> {
     let mut device: Option<ID3D12Device> = None;

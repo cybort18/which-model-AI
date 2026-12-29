@@ -7,7 +7,9 @@
 //!   `NO_COLOR` is set in the environment, or `stdout` is redirected/piped.
 
 use crate::cli::{CliOptions, DeviceSelection};
-use crate::engine::lpr::{Bottleneck, LPR_SPEC_VERSION, LprReport, LprTier, PathLprEvaluation};
+use crate::engine::lpr::{
+    Bottleneck, LPR_SPEC_VERSION, LprReport, LprTier, ModelEvaluation, PathLprEvaluation,
+};
 use crate::engine::quant::KvCacheDtype;
 use crate::engine::roofline::{
     BYTES_PER_GIB, BYTES_PER_MIB, BackendKind, CalibrationConfig, ExecutionPlacement,
@@ -254,6 +256,13 @@ pub fn render_terminal_report(
         BenchMode::Soak => "Soak",
     };
 
+    let slots = report.baseline.slots.max(1);
+    let slots_suffix = if slots > 1 {
+        format!(" ({slots} slots)")
+    } else {
+        String::new()
+    };
+
     // 1. Crisp 1-line header
     let kv_suffix = if opts.kv_quant != KvCacheDtype::F16 {
         format!(" (KV {})", opts.kv_quant)
@@ -261,7 +270,7 @@ pub fn render_terminal_report(
         String::new()
     };
     let header = format!(
-        "which-model-ai v{} | LPR v{} | {} @ {} ctx{kv_suffix} | {}",
+        "which-model-ai v{} | LPR v{} | {} @ {} ctx{kv_suffix}{slots_suffix} | {}",
         env!("CARGO_PKG_VERSION"),
         LPR_SPEC_VERSION,
         opts.quant,
@@ -291,7 +300,7 @@ pub fn render_terminal_report(
         out,
         "{}",
         st.bold(&format!(
-            "CAPACITY TIERS ({} @ {} ctx, {} prompt)",
+            "CAPACITY TIERS ({} @ {} ctx, {} prompt){slots_suffix}",
             opts.quant, opts.context_tokens, prompt_label
         ))
     );
@@ -326,7 +335,7 @@ pub fn render_terminal_report(
         out,
         "{}",
         st.bold(&format!(
-            "COMPATIBLE OPEN-WEIGHT MODELS ({} @ {} ctx, {} prompt)",
+            "COMPATIBLE OPEN-WEIGHT MODELS ({} @ {} ctx, {} prompt){slots_suffix}",
             opts.quant, opts.context_tokens, prompt_label
         ))
     );
@@ -344,6 +353,14 @@ pub fn render_terminal_report(
         let _ = writeln!(
             out,
             "  * Requested context ({}) exceeds the model's native max context window.",
+            opts.context_tokens
+        );
+    }
+
+    if slots > 1 {
+        let _ = writeln!(
+            out,
+            "  Note: Memory and KV reserve {slots} concurrent slots ({} ctx each); Decode, TPOT, and Prompt stay single-stream (1 active request; multi-user throughput not modeled).",
             opts.context_tokens
         );
     }
@@ -408,7 +425,15 @@ pub fn render_terminal_report(
     // 6. --explain mathematical appendix
     if opts.explain {
         let _ = writeln!(out);
-        write_explain_appendix(&mut out, opts, snapshot, report, config, st);
+        write_explain_appendix(
+            &mut out,
+            opts,
+            snapshot,
+            report,
+            &visible_models,
+            config,
+            st,
+        );
     }
 
     out
@@ -648,10 +673,13 @@ fn write_hardware_section(
             GpuMemoryArchitecture::UnifiedUma => "Unified UMA",
         };
         let gpu_bench = snapshot.gpu_bench_for(&gpu.id);
-        let gpu_tag = if report.primary_path.backend != BackendKind::CpuOnly
-            && report.primary_path.device_name == gpu.name
+        let is_primary_gpu = report.primary_path.backend != BackendKind::CpuOnly
             && gpu_bench.is_some()
-        {
+            && match report.primary_path.adapter_id.as_deref() {
+                Some(primary_id) => primary_id == gpu.id,
+                None => report.primary_path.device_name == gpu.name,
+            };
+        let gpu_tag = if is_primary_gpu {
             "[PRIMARY]"
         } else if gpu_bench.is_some() {
             "[ALT]"
@@ -801,6 +829,7 @@ fn write_explain_appendix(
     opts: &CliOptions,
     snapshot: &SystemBenchmarkSnapshot,
     report: &LprReport,
+    models: &[&EvaluatedModel],
     config: &CalibrationConfig,
     st: Style,
 ) {
@@ -921,6 +950,206 @@ fn write_explain_appendix(
             headroom,
         );
     }
+
+    let _ = writeln!(out);
+    write_explain_memory_breakdown(
+        out,
+        models,
+        report.baseline.kv_dtype,
+        report.baseline.slots,
+        st,
+    );
+}
+
+fn write_explain_memory_breakdown(
+    out: &mut String,
+    models: &[&EvaluatedModel],
+    kv_dtype: KvCacheDtype,
+    slots: u32,
+    st: Style,
+) {
+    let slots = slots.max(1);
+    let _ = writeln!(
+        out,
+        "  Memory Breakdown & llama.cpp Inference Flags (llama-cli / llama-server):"
+    );
+    if models.is_empty() {
+        let _ = writeln!(out, "    No models matched the active filters.");
+        return;
+    }
+
+    let headers = [
+        "Model",
+        "Weights",
+        "KV",
+        "Ovhd",
+        "Memory",
+        "TPOT",
+        "llama.cpp Flags",
+    ];
+    let rows: Vec<[String; 7]> = models
+        .iter()
+        .map(|m| {
+            let ev = &m.evaluation;
+            let mem = &ev.memory_requirement;
+            let name = if m.exceeds_native_context {
+                format!("{} *", m.name)
+            } else {
+                m.name.clone()
+            };
+            [
+                name,
+                format_bytes_compact(mem.weights_bytes),
+                format_bytes_compact(mem.kv_cache_bytes),
+                format_bytes_compact(mem.runtime_overhead_bytes),
+                format_bytes_compact(mem.total_required_bytes),
+                format_tpot_ms(ev.tpot_ms),
+                format_llama_cpp_flags(ev, slots),
+            ]
+        })
+        .collect();
+
+    let mut widths = [0usize; 7];
+    for (i, h) in headers.iter().enumerate() {
+        widths[i] = h.len();
+    }
+    for row in &rows {
+        for (i, cell) in row.iter().enumerate() {
+            widths[i] = widths[i].max(cell.len());
+        }
+    }
+
+    let _ = writeln!(
+        out,
+        "    {:<w0$}  {:>w1$}  {:>w2$}  {:>w3$}  {:>w4$}  {:>w5$}  {}",
+        headers[0],
+        headers[1],
+        headers[2],
+        headers[3],
+        headers[4],
+        headers[5],
+        headers[6],
+        w0 = widths[0],
+        w1 = widths[1],
+        w2 = widths[2],
+        w3 = widths[3],
+        w4 = widths[4],
+        w5 = widths[5],
+    );
+    let sep_len = widths.iter().sum::<usize>() + 12;
+    let _ = writeln!(out, "    {}", st.dim(&"-".repeat(sep_len)));
+
+    for row in &rows {
+        let _ = writeln!(
+            out,
+            "    {:<w0$}  {:>w1$}  {:>w2$}  {:>w3$}  {:>w4$}  {:>w5$}  {}",
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6],
+            w0 = widths[0],
+            w1 = widths[1],
+            w2 = widths[2],
+            w3 = widths[3],
+            w4 = widths[4],
+            w5 = widths[5],
+        );
+    }
+
+    let has_hybrid = models.iter().any(|m| {
+        matches!(
+            m.evaluation.placement,
+            ExecutionPlacement::HybridLayerSplit { .. }
+                | ExecutionPlacement::HybridMoeOffload { .. }
+        )
+    });
+    let has_does_not_fit = models
+        .iter()
+        .any(|m| matches!(m.evaluation.placement, ExecutionPlacement::DoesNotFit));
+
+    let _ = writeln!(
+        out,
+        "    Note: Displayed MiB/GiB values round independently (1 GiB = 1024 MiB); exact byte sums satisfy Weights + KV + Ovhd = Memory (see --json)."
+    );
+    if has_hybrid {
+        let _ = writeln!(
+            out,
+            "    Note: Hybrid rows sum GPU and CPU runtime reserves in Ovhd and Memory."
+        );
+    }
+    if has_does_not_fit {
+        let _ = writeln!(
+            out,
+            "    Note: DoesNotFit rows show the active device's memory requirement with no runnable flags."
+        );
+    }
+    if kv_dtype != KvCacheDtype::F16 {
+        let _ = writeln!(
+            out,
+            "    Note: Quantized KV cache (-ctk/-ctv) requires Flash Attention in llama.cpp (default -fa auto; fails with -fa off)."
+        );
+    }
+    if slots > 1 {
+        let _ = writeln!(
+            out,
+            "    Note: With explicit -np {slots}, llama-server defaults to static per-slot partitioning (total -c divided by {slots}); passing -kvu/--kv-unified shares -c as one dynamic pool (llama-server only)."
+        );
+    }
+    let _ = writeln!(
+        out,
+        "    Context Limit: A trailing * on a model name (distinct from \"Interactive *\") marks requested context exceeding config.json max_context (architectural limit, not a RULER-verified effective reasoning context length)."
+    );
+}
+
+fn format_tpot_ms(tpot_ms: Option<f64>) -> String {
+    match tpot_ms {
+        Some(ms) if ms.is_finite() && ms > 0.0 => format!("{ms:.1} ms"),
+        _ => "-".to_owned(),
+    }
+}
+
+fn format_bytes_compact(bytes: u64) -> String {
+    if bytes == 0 {
+        "0.0 MiB".to_owned()
+    } else if bytes < BYTES_PER_GIB as u64 {
+        let mib = bytes as f64 / BYTES_PER_MIB;
+        if mib < 0.01 {
+            "<0.01 MiB".to_owned()
+        } else if mib < 1.0 {
+            format!("{mib:.2} MiB")
+        } else {
+            format!("{mib:.1} MiB")
+        }
+    } else {
+        format!("{:.2} GiB", bytes as f64 / BYTES_PER_GIB)
+    }
+}
+
+pub(crate) fn format_llama_cpp_flags(ev: &ModelEvaluation, slots: u32) -> String {
+    if matches!(ev.placement, ExecutionPlacement::DoesNotFit) {
+        return "-".to_owned();
+    }
+    let slot_count = slots.max(1);
+    let total_ctx = u64::from(ev.context_tokens) * u64::from(slot_count);
+    let mut flags = Vec::with_capacity(7);
+    if let Some(ngl) = ev.recommended_ngl {
+        flags.push(format!("-ngl {ngl}"));
+    }
+    if let Some(ncmoe) = ev.recommended_ncmoe {
+        flags.push(format!("-ncmoe {ncmoe}"));
+    }
+    flags.push(format!("-c {total_ctx}"));
+    if slot_count > 1 {
+        flags.push(format!("-np {slot_count}"));
+    }
+    if ev.kv_dtype != KvCacheDtype::F16 {
+        let kv = ev.kv_dtype.as_str();
+        flags.push(format!("-ctk {kv} -ctv {kv}"));
+    }
+    flags.join(" ")
 }
 
 fn short_backend_label(backend: BackendKind) -> &'static str {

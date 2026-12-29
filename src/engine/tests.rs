@@ -1,9 +1,10 @@
-//! Comprehensive deterministic unit tests and real-world hardware sanity checks for M1.
+//! Comprehensive deterministic unit tests and real-world hardware sanity checks for `src/engine`.
 
 use crate::engine::lpr::{
     Bottleneck, LPR_SPEC_VERSION, LprBaseline, LprReport, LprTier, ModelEvaluation, UxSpeedRating,
-    evaluate_model, evaluate_system_lpr, evaluate_tier, solve_p_bw_billions, solve_p_comp_billions,
-    solve_p_mem_billions, solve_positive_quadratic,
+    evaluate_model, evaluate_model_for_slots, evaluate_system_lpr, evaluate_tier,
+    solve_p_bw_billions, solve_p_comp_billions, solve_p_mem_billions,
+    solve_p_mem_billions_for_slots, solve_positive_quadratic,
 };
 use crate::engine::quant::{KvCacheDtype, QuantFormat};
 use crate::engine::roofline::{
@@ -13,10 +14,10 @@ use crate::engine::roofline::{
     decode_bytes_per_token_f64, decode_flops_per_token, decode_tps_hybrid, decode_tps_moe_offload,
     decode_tps_single_device, effective_cpu_bandwidth_bytes_per_sec,
     effective_cpu_prefill_flops_per_sec, effective_gpu_bandwidth_bytes_per_sec,
-    effective_gpu_prefill_flops_per_sec, estimate_memory_requirement, estimate_prefill_hybrid,
-    estimate_prefill_moe_offload, estimate_prefill_single_device, max_safe_gpu_layers,
-    min_cpu_moe_layers, prefill_memory_bytes_f64, prefill_saturation_tau, prefill_total_flops,
-    resolve_prefill_tau,
+    effective_gpu_prefill_flops_per_sec, estimate_memory_requirement,
+    estimate_memory_requirement_for_slots, estimate_prefill_hybrid, estimate_prefill_moe_offload,
+    estimate_prefill_single_device, max_safe_gpu_layers, min_cpu_moe_layers, prefill_memory_bytes_f64,
+    prefill_saturation_tau, prefill_total_flops, resolve_prefill_tau,
 };
 use crate::platform::{
     CpuBenchConfig, CpuBackend, CpuBenchmarkResult, CpuInfo, GpuAdapterInfo, GpuBenchConfig,
@@ -816,8 +817,10 @@ fn hybrid_offload_obeys_exact_serial_harmonic_mean_from_research_doc() {
     // Reproduces docs/research_models_and_math.md §4.3 Regime A example verbatim:
     // BW_eff_gpu = 750 GB/s, BW_eff_cpu = 60 GB/s, M_read = 16.0 GB (0 KV), T_sync = 0:
     // alpha=1.0 -> 46.875 t/s; alpha=0.8 -> 14.205 t/s; alpha=0.5 -> 6.944 t/s; alpha=0.0 -> 3.75 t/s
-    let mut cfg = CalibrationConfig::default();
-    cfg.hybrid_sync_latency_ms = 0.0;
+    let cfg = CalibrationConfig {
+        hybrid_sync_latency_ms: 0.0,
+        ..Default::default()
+    };
 
     // Pick P so `weights_bytes_f64(P) == 16.0 * 1e9` exactly at Q4_K_M
     let params_b = 16.0 / QuantFormat::Q4_K_M.effective_bytes_per_param();
@@ -1043,8 +1046,10 @@ fn tau_clamping_strictly_enforces_025_to_100_bounds() {
     assert_eq!(prefill_saturation_tau(128, 512), 0.25);
     assert_eq!(prefill_saturation_tau(16, 512), 0.25);
 
-    let mut cfg = CalibrationConfig::default();
-    cfg.tau_override = Some(99.0);
+    let mut cfg = CalibrationConfig {
+        tau_override: Some(99.0),
+        ..Default::default()
+    };
     assert_eq!(resolve_prefill_tau(64, None, &cfg), 1.0);
     cfg.tau_override = Some(0.01);
     assert_eq!(resolve_prefill_tau(1024, None, &cfg), 0.25);
@@ -1418,6 +1423,7 @@ fn edge_cases_zero_hardware_nan_inf_and_p_active_gt_p_total() {
         kv_dtype: KvCacheDtype::F16,
         prompt_tokens: 0,
         decode_kv_eval_tokens: 0,
+        slots: 1,
     };
     let snap = profile_rtx_4060_8gb();
     let zero_ctx_report = evaluate_system_lpr(&snap, Some(0), zero_ctx_baseline, &cfg);
@@ -1467,6 +1473,10 @@ fn edge_cases_zero_hardware_nan_inf_and_p_active_gt_p_total() {
     let eval_json = unrunnable.to_json().unwrap();
     let eval_pretty = unrunnable.to_json_pretty().unwrap();
     assert!(eval_pretty.contains("\"DoesNotFit\""));
+    assert_eq!(unrunnable.recommended_ncmoe, None);
+    assert_eq!(unrunnable.tpot_ms, None);
+    assert!(!eval_json.contains("\"recommended_ncmoe\""));
+    assert!(!eval_json.contains("\"tpot_ms\""));
     let eval_back: ModelEvaluation = serde_json::from_str(&eval_json).unwrap();
     assert_eq!(eval_back, unrunnable);
 }
@@ -1966,8 +1976,10 @@ fn prefill_edge_cases_nonfinite_alpha_zero_params_thermal_cap_and_zero_ubatch() 
             + model.kv_spec.kv_cache_bytes_f64(1024, KvCacheDtype::F16);
     assert!(approx_eq(mem_single_batch, expected_single_batch, 1e-9));
 
-    let mut ubatch0_cfg = CalibrationConfig::default();
-    ubatch0_cfg.prefill_ubatch_tokens = 0;
+    let ubatch0_cfg = CalibrationConfig {
+        prefill_ubatch_tokens: 0,
+        ..Default::default()
+    };
     let p_comp_u0 = solve_p_comp_billions(
         10.0 * BYTES_PER_DECIMAL_GB, // memory-limited prefill to exercise n_ubatches!
         1e15,
@@ -2144,8 +2156,10 @@ fn calibration_config_partial_json_bom_validation_and_launch_floor() {
     assert_eq!(apply_decode_launch_overhead(100.0, 0.0), 100.0);
 
     // LPR solver respects launch overhead: if target period (33.3 ms for 30 t/s) <= launch (50 ms), cap is 0
-    let mut strict_cfg = CalibrationConfig::default();
-    strict_cfg.decode_launch_overhead_ms = 50.0;
+    let strict_cfg = CalibrationConfig {
+        decode_launch_overhead_ms: 50.0,
+        ..Default::default()
+    };
     let tier = evaluate_tier(
         LprTier::Realtime,
         24 * GIB,
@@ -2158,6 +2172,19 @@ fn calibration_config_partial_json_bom_validation_and_launch_floor() {
     );
     assert_eq!(tier.p_bw_b, 0.0);
     assert_eq!(tier.max_params_b, 0.0);
+    assert!(
+        tier.diagnosis
+            .summary
+            .contains("decode_launch_overhead_ms exceeds tier token period budget"),
+        "unexpected summary: {}",
+        tier.diagnosis.summary
+    );
+
+    // LprBaseline::for_workload keeps decode_kv_eval_tokens >= prompt_tokens for ctx < 2048
+    let b_1024 = LprBaseline::for_workload(QuantFormat::Q4_K_M, 1024);
+    assert_eq!(b_1024.prompt_tokens, 1024);
+    assert_eq!(b_1024.decode_kv_eval_tokens, 1024);
+    assert_eq!(b_1024.slots, 1);
 }
 
 #[test]
@@ -2237,6 +2264,239 @@ fn hybrid_moe_offload_models_ncmoe_and_beats_uniform_ngl_when_skeleton_fits() {
     );
     assert_eq!(eval.placement.recommended_ncmoe(), Some(k));
     assert_eq!(eval.placement.recommended_ngl(49), Some(49));
+    assert_eq!(eval.recommended_ncmoe, Some(k));
+    assert_eq!(eval.recommended_ngl, Some(49));
+    assert!(approx_eq(eval.tpot_ms.unwrap(), 1_000.0 / eval.decode_tps, 1e-12));
+
+    let json = eval.to_json().unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["recommended_ncmoe"].as_u64(), Some(u64::from(k)));
+    assert!(parsed["tpot_ms"].as_f64().is_some());
+    let round_trip: ModelEvaluation = serde_json::from_str(&json).unwrap();
+    assert_eq!(round_trip.recommended_ncmoe, Some(k));
+    assert!(approx_eq(round_trip.tpot_ms.unwrap(), eval.tpot_ms.unwrap(), 1e-12));
+
+    let mut legacy = parsed;
+    legacy.as_object_mut().unwrap().remove("recommended_ncmoe");
+    legacy.as_object_mut().unwrap().remove("tpot_ms");
+    let legacy_decoded: ModelEvaluation = serde_json::from_value(legacy).unwrap();
+    assert_eq!(legacy_decoded.recommended_ncmoe, None);
+    assert_eq!(legacy_decoded.tpot_ms, None);
+}
+
+#[test]
+fn tpot_and_slots_scale_memory_only_and_preserve_iswa_and_single_stream_perf() {
+    let cfg = CalibrationConfig::default();
+    let snap_4090 = profile_rtx_4090();
+
+    // 1. TPOT exactness (1000 / decode_tps) and None on zero bandwidth
+    let mut zero_bw_snap = profile_cpu_only_ddr4(false);
+    zero_bw_snap.cpu_bench.ram_bandwidth_gb_s = 0.0;
+    let zero_bw_eval = evaluate_model(
+        "test/zero-bw",
+        &model_llama31_8b(),
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        None,
+        KvCacheDtype::F16,
+        &zero_bw_snap,
+        None,
+        &cfg,
+    );
+    assert_eq!(zero_bw_eval.decode_tps, 0.0);
+    assert_eq!(zero_bw_eval.tpot_ms, None);
+    assert!(!zero_bw_eval.to_json().unwrap().contains("\"tpot_ms\""));
+
+    // Verify exact 30 t/s -> 33.333... ms reciprocal check on a fitting evaluation
+    let eval_1 = evaluate_model_for_slots(
+        "meta-llama/Llama-3.1-8B-Instruct",
+        &model_llama31_8b(),
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        1,
+        &snap_4090,
+        Some(0),
+        &cfg,
+    );
+    assert!(approx_eq(eval_1.tpot_ms.unwrap(), 1_000.0 / eval_1.decode_tps, 1e-12));
+    assert!(approx_eq(1_000.0 / 30.0, 33.333333333333336, 1e-12));
+
+    // 2. InterleavedSwa (Gemma 3 12B, 48 layers 5:1, sliding_window=1024) at ctx=4096, slots=4:
+    // MUST yield exact 4x KV bytes (never multiply ctx before sliding_window min()!).
+    let gemma3_12b = ModelSpec {
+        total_params_b: 11.77,
+        active_params_b: 11.77,
+        num_layers: 48,
+        num_attention_heads: 16,
+        head_dim: 256,
+        kv_spec: KvCacheSpec::gemma3_iswa(48, 8, 256, 1024),
+        vocab_size: 262_208,
+        tied_embeddings: true,
+        moe_routing: None,
+    };
+    let swa_1 = evaluate_model_for_slots(
+        "google/gemma-3-12b-it",
+        &gemma3_12b,
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        1,
+        &snap_4090,
+        Some(0),
+        &cfg,
+    );
+    let swa_4 = evaluate_model_for_slots(
+        "google/gemma-3-12b-it",
+        &gemma3_12b,
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        4,
+        &snap_4090,
+        Some(0),
+        &cfg,
+    );
+    assert_eq!(
+        swa_4.memory_requirement.kv_cache_bytes,
+        swa_1.memory_requirement.kv_cache_bytes * 4,
+        "ISWA KV must scale by exact 4x, never undercount local sliding-window layers"
+    );
+    assert_eq!(swa_4.memory_requirement.weights_bytes, swa_1.memory_requirement.weights_bytes);
+    assert_eq!(
+        swa_4.memory_requirement.runtime_overhead_bytes,
+        swa_1.memory_requirement.runtime_overhead_bytes
+    );
+    assert_eq!(swa_4.decode_tps, swa_1.decode_tps);
+    assert_eq!(swa_4.tpot_ms, swa_1.tpot_ms);
+    assert_eq!(swa_4.prefill.ttft_seconds, swa_1.prefill.ttft_seconds);
+
+    // 3. solve_p_mem_billions_for_slots self-consistency vs estimate_memory_requirement_for_slots
+    let ov = OverheadProfile::DISCRETE_GPU;
+    for slots in [1, 4, 16] {
+        for usable_gib in [4.0, 12.0, 24.0, 80.0] {
+            let usable_bytes = (usable_gib * BYTES_PER_GIB) as u64;
+            let p = solve_p_mem_billions_for_slots(
+                usable_bytes,
+                QuantFormat::Q4_K_M,
+                4096,
+                KvCacheDtype::F16,
+                slots,
+                ov,
+            );
+            let req = estimate_memory_requirement_for_slots(
+                &ModelSpec::canonical_dense(p),
+                QuantFormat::Q4_K_M,
+                4096,
+                KvCacheDtype::F16,
+                slots,
+                BackendKind::DiscreteGpu,
+                &cfg,
+            );
+            let diff = (req.total_required_bytes as i128 - usable_bytes as i128).abs();
+            assert!(
+                diff <= 4,
+                "slots={slots} usable={usable_gib} GiB P={p:.4}B diff={diff} B"
+            );
+        }
+    }
+
+    // 4. HybridLayerSplit & WDDM spill respond to slot-scaled VRAM pressure while single-stream CPU/GPU speeds stay intact
+    let snap_4060 = profile_rtx_4060_8gb();
+    let llama_s1 = evaluate_model_for_slots(
+        "meta-llama/Llama-3.1-8B-Instruct",
+        &model_llama31_8b(),
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        1,
+        &snap_4060,
+        Some(0),
+        &cfg,
+    );
+    let llama_s8 = evaluate_model_for_slots(
+        "meta-llama/Llama-3.1-8B-Instruct",
+        &model_llama31_8b(),
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        8,
+        &snap_4060,
+        Some(0),
+        &cfg,
+    );
+    assert_eq!(llama_s1.placement, ExecutionPlacement::PureVram);
+    assert!(!llama_s1.wddm_spill.at_risk);
+    assert!(matches!(
+        llama_s8.placement,
+        ExecutionPlacement::HybridLayerSplit { gpu_layers, total_offloadable_layers: 33 }
+            if gpu_layers < 33
+    ));
+    assert!(llama_s8.wddm_spill.at_risk);
+    assert_eq!(
+        llama_s8.memory_requirement.kv_cache_bytes,
+        llama_s1.memory_requirement.kv_cache_bytes * 8
+    );
+
+    // 5. HybridMoeOffload shifts -ncmoe upward as slots grow while decode uses single-stream active KV
+    let qwen3_moe = model_qwen3_30b_a3b_moe();
+    let moe_s1 = evaluate_model_for_slots(
+        "Qwen/Qwen3-30B-A3B",
+        &qwen3_moe,
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        1,
+        &snap_4090,
+        Some(0),
+        &cfg,
+    );
+    let moe_s16 = evaluate_model_for_slots(
+        "Qwen/Qwen3-30B-A3B",
+        &qwen3_moe,
+        QuantFormat::Q4_K_M,
+        4096,
+        1024,
+        Some(2048),
+        KvCacheDtype::F16,
+        16,
+        &snap_4090,
+        Some(0),
+        &cfg,
+    );
+    assert_eq!(moe_s1.placement, ExecutionPlacement::PureVram);
+    assert!(matches!(
+        moe_s16.placement,
+        ExecutionPlacement::HybridMoeOffload { cpu_moe_layers, total_moe_layers: 48 }
+            if cpu_moe_layers > 0
+    ));
+    assert!(moe_s16.recommended_ncmoe.unwrap() > 0);
+    assert!(moe_s16.wddm_spill.at_risk);
+    assert_eq!(
+        moe_s16.memory_requirement.kv_cache_bytes,
+        moe_s1.memory_requirement.kv_cache_bytes * 16
+    );
+    // Single-stream WDDM spilled TPS uses active 1-request KV, not multiplied by slots
+    assert!(moe_s16.decode_tps > 0.0);
+
+    // 6. LprBaseline legacy JSON without `slots` deserializes as `slots == 1`
+    let mut raw_base: serde_json::Value = serde_json::to_value(LprBaseline::v1_0()).unwrap();
+    raw_base.as_object_mut().unwrap().remove("slots");
+    let decoded_base: LprBaseline = serde_json::from_value(raw_base).unwrap();
+    assert_eq!(decoded_base.slots, 1);
 }
 
 #[test]

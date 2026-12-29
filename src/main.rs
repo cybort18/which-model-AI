@@ -118,20 +118,22 @@ fn main() {
             gpu_indices.first().copied()
         };
         let prompt_tokens = opts.effective_prompt_tokens();
-        let baseline = LprBaseline::for_workload_with_options(
+        let baseline = LprBaseline::for_workload_with_slots(
             opts.quant,
             opts.context_tokens,
             opts.kv_quant,
             prompt_tokens,
+            opts.slots,
         );
         let lpr_report = evaluate_system_lpr(&snapshot, eval_gpu_idx, baseline, &cfg);
-        let all_models = registry.evaluate_all_with_options(
+        let all_models = registry.evaluate_all_with_slots(
             &snapshot,
             eval_gpu_idx,
             opts.quant,
             opts.context_tokens,
             prompt_tokens,
             opts.kv_quant,
+            opts.slots,
             &cfg,
         );
         let evaluated_models: Vec<_> = if opts.has_model_filters() {
@@ -175,7 +177,7 @@ fn main() {
     {
         let _ = (&opts, &registry);
         eprintln!(
-            "which-model-ai v{}: live hardware probing currently supports Windows (Phase 2 adds Linux/macOS).",
+            "which-model-ai v{}: live hardware probing currently supports Windows (future Linux/macOS backends planned).",
             env!("CARGO_PKG_VERSION")
         );
         std::process::exit(1);

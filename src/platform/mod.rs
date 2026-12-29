@@ -808,8 +808,8 @@ impl SystemBenchmarkSnapshot {
 
 /// OS-agnostic hardware discovery interface.
 ///
-/// Implementations live in OS-specific submodules (e.g., `platform::windows` in M2;
-/// `platform::linux` / `platform::macos` in Phase 2).
+/// Implementations live in OS-specific submodules (e.g., `platform::windows`;
+/// future `platform::linux` / `platform::macos` backends).
 pub trait HardwareProbe {
     /// Queries CPU model, physical core count, logical thread count, L3 cache size, and SIMD flags.
     fn probe_cpu(&self) -> Result<CpuInfo, PlatformError>;

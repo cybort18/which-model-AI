@@ -21,7 +21,7 @@
 `which-model-ai` is a small, single-file tool for Windows that tests your real CPU, RAM, and GPU speed so you can see which local AI models (LLMs) will run well on your PC without downloading any large model files first. It covers 70 open-weight models from 0.14B to 671B parameters.
 
 - **Real speed tests, not spec-sheet guesses:** Runs a short live benchmark on your PC to measure memory speed, processing speed, and slowdown under sustained load.
-- **Tiny and self-contained:** One `~3.1 MiB` (`~3.2 MB` decimal) file with no installer, no Administrator prompt, and no leftover files when run through PowerShell.
+- **Tiny and self-contained:** One `~3.1 MiB` (`~3.3 MB` decimal) file with no installer, no Administrator prompt, and no leftover files when run through PowerShell.
 - **Practical answers:** Shows how much memory each model needs, how fast it writes replies, how long prompts take to start, and when a model should be split between GPU and RAM. Technical formulas live in [METHODOLOGY.md](METHODOLOGY.md).
 
 ---
@@ -105,7 +105,7 @@ Get-Content .\run.ps1
 
 ### 2. Direct Binary Download or Build From Source
 
-- **Prebuilt Binary:** Download `which-model-ai-windows-x86_64.exe` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest) (`~3.1 MiB` / `~3.2 MB` decimal single executable, zero external DLLs).
+- **Prebuilt Binary:** Download `which-model-ai-windows-x86_64.exe` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest) (`~3.1 MiB` / `~3.3 MB` decimal single executable, zero external DLLs).
 - **Build From Source (Rust stable on `x86_64-pc-windows-msvc`):**
   ```powershell
   git clone https://github.com/cybort18/which-model-AI.git
@@ -145,7 +145,7 @@ Most users can run `which-model-ai` with no flags at all. Here are the most usef
 |---|---|
 | *(no flags)* | Run the standard benchmark and show the default model summary. |
 | `--quick` | Faster screening check (~2 s CPU, ~0.8 s GPU). |
-| `--explain` | Show all 70 models plus the formulas and numbers behind the rating. |
+| `--explain` | Show all 70 models, `Weights / KV / Ovhd` memory breakdown, `TPOT` (`ms/tok`), `llama.cpp` flag hints, `max_context` note, and Roofline formulas. |
 | `--json` | Print machine-readable JSON output (`schema_version = "1.0"`). |
 
 <details>
@@ -157,6 +157,7 @@ Most users can run `which-model-ai` with no flags at all. Here are the most usef
 | `--prompt <TOKENS>` | `min(context, 1024)` | Prompt length used for startup time (`1..=context`; non-default deviates from LPR v1.0 baseline). |
 | `--quant <FORMAT>` | `Q4_K_M` | Weight quantization (`F16`, `Q8_0`, `Q6_K`, `Q4_K_M`, `Q3_K_M`, case-insensitive). |
 | `--kv-quant <FORMAT>` | `F16` | KV cache precision (`F16`, `Q8_0`, `Q4_0`, case-insensitive; matches `llama.cpp` `-ctk`/`-ctv`; `Q8_0` cuts the KV cache portion by ~46.9%). |
+| `--slots <N>` | `1` | Reserve KV cache memory for `N` concurrent slots (`1..=128`; keeps Decode, TPOT, and Prompt single-stream). |
 | `--standard` | default | Standard sustained benchmark (~6 s CPU, ~2.5 s GPU; same as omitting mode flags). |
 | `--soak` | off | Extended thermal soak benchmark (~45 s CPU, ~15 s GPU). Cannot be combined with `--quick` or `--standard`. |
 | `--device <TARGET>` | `auto` | Execution target: `auto`, `cpu`, or 0-based GPU index. Cannot be combined with `--all-gpus`. |

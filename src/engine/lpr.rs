@@ -19,7 +19,7 @@ use crate::engine::roofline::{
     decode_tps_hybrid, decode_tps_moe_offload, decode_tps_single_device,
     effective_cpu_bandwidth_bytes_per_sec, effective_cpu_prefill_flops_per_sec,
     effective_gpu_bandwidth_bytes_per_sec, effective_gpu_prefill_flops_per_sec,
-    estimate_memory_requirement, estimate_prefill_hybrid, estimate_prefill_moe_offload,
+    estimate_memory_requirement_for_slots, estimate_prefill_hybrid, estimate_prefill_moe_offload,
     estimate_prefill_single_device, max_safe_gpu_layers, min_cpu_moe_layers, prefill_ubatch_count,
     resolve_prefill_tau, sanitize_non_neg,
 };
@@ -35,6 +35,10 @@ pub const LPR_SPEC_VERSION: &str = "1.0";
 /// Relative proximity threshold (`10%`) for identifying a secondary co-bottleneck.
 const CO_BOTTLENECK_RATIO: f64 = 1.10;
 
+fn default_slots() -> u32 {
+    1
+}
+
 /// Standardized LPR v1.0 workload parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LprBaseline {
@@ -43,6 +47,8 @@ pub struct LprBaseline {
     pub kv_dtype: KvCacheDtype,
     pub prompt_tokens: u32,
     pub decode_kv_eval_tokens: u32,
+    #[serde(default = "default_slots")]
+    pub slots: u32,
 }
 
 impl Default for LprBaseline {
@@ -61,6 +67,7 @@ impl LprBaseline {
             kv_dtype: KvCacheDtype::F16,
             prompt_tokens: 1024,
             decode_kv_eval_tokens: 2048,
+            slots: 1,
         }
     }
 
@@ -73,12 +80,19 @@ impl LprBaseline {
         } else {
             1024
         };
+        let half_ctx = context_tokens / 2;
+        let decode_kv_eval_tokens = if prompt_tokens > half_ctx {
+            prompt_tokens
+        } else {
+            half_ctx
+        };
         Self {
             quant,
             context_tokens,
             kv_dtype: KvCacheDtype::F16,
             prompt_tokens,
-            decode_kv_eval_tokens: context_tokens / 2,
+            decode_kv_eval_tokens,
+            slots: 1,
         }
     }
 
@@ -119,7 +133,23 @@ impl LprBaseline {
             kv_dtype,
             prompt_tokens: clamped_prompt,
             decode_kv_eval_tokens,
+            slots: 1,
         }
+    }
+
+    /// Constructs a workload baseline reserving `slots` concurrent KV cache windows while keeping
+    /// decode and prefill workloads strictly single-stream (`1` active request).
+    #[must_use]
+    pub const fn for_workload_with_slots(
+        quant: QuantFormat,
+        context_tokens: u32,
+        kv_dtype: KvCacheDtype,
+        prompt_tokens: u32,
+        slots: u32,
+    ) -> Self {
+        let mut base = Self::for_workload_with_options(quant, context_tokens, kv_dtype, prompt_tokens);
+        base.slots = if slots == 0 { 1 } else { slots };
+        base
     }
 }
 
@@ -323,6 +353,8 @@ impl LprTierRating {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PathLprEvaluation {
     pub backend: BackendKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_id: Option<String>,
     pub device_name: String,
     pub usable_memory_bytes: u64,
     pub effective_bandwidth_gb_s: f64,
@@ -401,13 +433,34 @@ pub fn solve_p_mem_billions(
     kv_dtype: KvCacheDtype,
     overhead_profile: OverheadProfile,
 ) -> f64 {
+    solve_p_mem_billions_for_slots(
+        usable_memory_bytes,
+        quant,
+        context_tokens,
+        kv_dtype,
+        1,
+        overhead_profile,
+    )
+}
+
+/// Exact closed-form memory ceiling `P_mem` (in decimal billions) reserving `slots` concurrent
+/// canonical KV cache windows (`M_KV_total = slots * M_KV_canonical(P_B, context_tokens)`).
+#[must_use]
+pub fn solve_p_mem_billions_for_slots(
+    usable_memory_bytes: u64,
+    quant: QuantFormat,
+    context_tokens: u32,
+    kv_dtype: KvCacheDtype,
+    slots: u32,
+    overhead_profile: OverheadProfile,
+) -> f64 {
     if usable_memory_bytes == 0 {
         return 0.0;
     }
 
     let usable = usable_memory_bytes as f64;
     let a = quant.effective_bytes_per_param() * PARAMS_PER_BILLION;
-    let b = canonical_kv_bytes_per_sqrt_pb(context_tokens, kv_dtype);
+    let b = canonical_kv_bytes_per_sqrt_pb(context_tokens, kv_dtype) * f64::from(slots.max(1));
     let ov = overhead_profile.sanitized();
 
     let o_0 = ov.base_gib * BYTES_PER_GIB;
@@ -534,20 +587,23 @@ pub fn evaluate_tier(
     let overhead_profile = config.overhead_profile_for(backend);
     let tau = resolve_prefill_tau(baseline.prompt_tokens, thermal_stability_ratio, config);
 
-    let p_mem_b = solve_p_mem_billions(
+    let p_mem_b = solve_p_mem_billions_for_slots(
         usable_memory_bytes,
         baseline.quant,
         baseline.context_tokens,
         baseline.kv_dtype,
+        baseline.slots,
         overhead_profile,
     );
     let launch_s = config.decode_launch_overhead_seconds();
+    let launch_blocked = launch_s > 0.0
+        && threshold.min_decode_tps > 0.0
+        && (1.0 / threshold.min_decode_tps) <= launch_s;
     let effective_min_tps = if launch_s > 0.0 && threshold.min_decode_tps > 0.0 {
-        let target_period = 1.0 / threshold.min_decode_tps;
-        if target_period <= launch_s {
+        if launch_blocked {
             f64::INFINITY
         } else {
-            1.0 / (target_period - launch_s)
+            1.0 / ((1.0 / threshold.min_decode_tps) - launch_s)
         }
     } else {
         threshold.min_decode_tps
@@ -581,7 +637,15 @@ pub fn evaluate_tier(
     };
     let max_params_b = sanitize_non_neg(max_params_b);
 
-    let diagnosis = diagnose_bottleneck(backend, tier, p_mem_b, p_bw_b, p_comp_b, max_params_b);
+    let diagnosis = diagnose_bottleneck(
+        backend,
+        tier,
+        p_mem_b,
+        p_bw_b,
+        p_comp_b,
+        max_params_b,
+        launch_blocked,
+    );
 
     LprTierRating {
         tier,
@@ -600,6 +664,7 @@ fn diagnose_bottleneck(
     p_bw_b: f64,
     p_comp_b: Option<f64>,
     max_params_b: f64,
+    launch_blocked: bool,
 ) -> BottleneckDiagnosis {
     if max_params_b <= 0.0 {
         let mut reasons = Vec::new();
@@ -607,7 +672,11 @@ fn diagnose_bottleneck(
             reasons.push("insufficient usable memory for runtime overhead");
         }
         if p_bw_b <= 0.0 {
-            reasons.push("zero effective memory bandwidth or decode compute");
+            if launch_blocked {
+                reasons.push("configured decode_launch_overhead_ms exceeds tier token period budget");
+            } else {
+                reasons.push("zero effective memory bandwidth or decode compute");
+            }
         }
         if matches!(p_comp_b, Some(v) if v <= 0.0) {
             reasons.push("zero effective prefill compute");
@@ -754,6 +823,7 @@ pub fn evaluate_path_lpr(
 
     PathLprEvaluation {
         backend,
+        adapter_id: None,
         device_name,
         usable_memory_bytes,
         effective_bandwidth_gb_s: sanitize_non_neg(effective_bw_bytes_per_sec) / BYTES_PER_DECIMAL_GB,
@@ -817,7 +887,7 @@ pub fn evaluate_system_lpr(
                 let gpu_acc = snapshot.hardware.memory_accounting(Some(idx));
                 let gpu_bw_eff = effective_gpu_bandwidth_bytes_per_sec(gpu, gpu_bench, config);
                 let gpu_comp_eff = effective_gpu_prefill_flops_per_sec(gpu, gpu_bench, config);
-                paths.push(evaluate_path_lpr(
+                let mut gpu_path = evaluate_path_lpr(
                     BackendKind::from(gpu.memory_arch),
                     gpu.name.clone(),
                     gpu_acc.gpu_usable_vram_bytes,
@@ -826,7 +896,9 @@ pub fn evaluate_system_lpr(
                     gpu_bench.thermal_stability_ratio,
                     baseline,
                     config,
-                ));
+                );
+                gpu_path.adapter_id = Some(gpu.id.clone());
+                paths.push(gpu_path);
             }
         }
     } else if let Some(idx) = active_gpu_idx
@@ -835,7 +907,7 @@ pub fn evaluate_system_lpr(
     {
         let gpu_bw_eff = effective_gpu_bandwidth_bytes_per_sec(gpu, gpu_bench, config);
         let gpu_comp_eff = effective_gpu_prefill_flops_per_sec(gpu, gpu_bench, config);
-        let gpu_path = evaluate_path_lpr(
+        let mut gpu_path = evaluate_path_lpr(
             BackendKind::from(gpu.memory_arch),
             gpu.name.clone(),
             memory_accounting.gpu_usable_vram_bytes,
@@ -845,6 +917,7 @@ pub fn evaluate_system_lpr(
             baseline,
             config,
         );
+        gpu_path.adapter_id = Some(gpu.id.clone());
         paths.push(gpu_path);
     }
     paths.push(cpu_path);
@@ -876,7 +949,7 @@ pub fn evaluate_system_lpr(
     }
 }
 
-/// Complete performance & placement evaluation for a concrete open-weight LLM (consumed by M4 registry).
+/// Complete performance & placement evaluation for a concrete open-weight LLM.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelEvaluation {
     pub model_id: String,
@@ -889,8 +962,12 @@ pub struct ModelEvaluation {
     pub is_moe: bool,
     pub placement: ExecutionPlacement,
     pub recommended_ngl: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_ncmoe: Option<u32>,
     pub memory_requirement: MemoryRequirement,
     pub decode_tps: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tpot_ms: Option<f64>,
     pub prefill: PrefillEstimate,
     pub achieved_tier: Option<LprTier>,
     pub ux_rating: UxSpeedRating,
@@ -926,7 +1003,40 @@ pub fn evaluate_model(
     gpu_index: Option<usize>,
     config: &CalibrationConfig,
 ) -> ModelEvaluation {
+    evaluate_model_for_slots(
+        model_id,
+        model,
+        quant,
+        context_tokens,
+        prompt_tokens,
+        kv_eval_tokens,
+        kv_dtype,
+        1,
+        snapshot,
+        gpu_index,
+        config,
+    )
+}
+
+/// Evaluates a concrete [`ModelSpec`] reserving `slots` concurrent KV cache windows while keeping
+/// decode throughput, TPOT, and prefill TTFT strictly single-stream (`1` active request).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_model_for_slots(
+    model_id: impl Into<String>,
+    model: &ModelSpec,
+    quant: QuantFormat,
+    context_tokens: u32,
+    prompt_tokens: u32,
+    kv_eval_tokens: Option<u32>,
+    kv_dtype: KvCacheDtype,
+    slots: u32,
+    snapshot: &SystemBenchmarkSnapshot,
+    gpu_index: Option<usize>,
+    config: &CalibrationConfig,
+) -> ModelEvaluation {
     let model_id = model_id.into();
+    let slots = slots.max(1);
     let active_gpu_idx = resolve_benchmarked_gpu_index(snapshot, gpu_index);
     let mem = snapshot.hardware.memory_accounting(active_gpu_idx);
 
@@ -934,11 +1044,12 @@ pub fn evaluate_model(
         .unwrap_or_else(|| prompt_tokens.max(context_tokens / 2))
         .min(context_tokens);
 
-    let cpu_req = estimate_memory_requirement(
+    let cpu_req = estimate_memory_requirement_for_slots(
         model,
         quant,
         context_tokens,
         kv_dtype,
+        slots,
         BackendKind::CpuOnly,
         config,
     );
@@ -990,11 +1101,12 @@ pub fn evaluate_model(
     let (placement, memory_requirement, decode_tps, prefill, wddm_spill) =
         if let Some((gpu, gpu_bench)) = active_gpu {
             let gpu_backend = BackendKind::from(gpu.memory_arch);
-            let gpu_req = estimate_memory_requirement(
+            let gpu_req = estimate_memory_requirement_for_slots(
                 model,
                 quant,
                 context_tokens,
                 kv_dtype,
+                slots,
                 gpu_backend,
                 config,
             );
@@ -1139,7 +1251,7 @@ pub fn evaluate_model(
                             let cpu_routed_bytes = ((cpu_moe_layers as f64
                                 / routing.moe_layers as f64)
                                 * quant.effective_bytes_per_param()
-                                * crate::engine::quant::PARAMS_PER_BILLION
+                                * PARAMS_PER_BILLION
                                 * routing.routed_expert_params_b)
                                 .ceil() as u64;
                             let cpu_needed =
@@ -1344,7 +1456,13 @@ pub fn evaluate_model(
         };
 
     let fits = !matches!(placement, ExecutionPlacement::DoesNotFit);
+    let tpot_ms = if fits && decode_tps.is_finite() && decode_tps > 0.0 {
+        Some(1_000.0 / decode_tps)
+    } else {
+        None
+    };
     let recommended_ngl = placement.recommended_ngl(model.total_offloadable_layers());
+    let recommended_ncmoe = placement.recommended_ncmoe();
     let achieved_tier = if fits {
         LprTier::classify(decode_tps, prefill.ttft_seconds)
     } else {
@@ -1363,8 +1481,10 @@ pub fn evaluate_model(
         is_moe: model.is_moe(),
         placement,
         recommended_ngl,
+        recommended_ncmoe,
         memory_requirement,
         decode_tps,
+        tpot_ms,
         prefill,
         achieved_tier,
         ux_rating,

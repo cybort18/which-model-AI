@@ -17,6 +17,8 @@ pub struct JsonOptions {
     pub quant: String,
     #[serde(default = "default_kv_quant")]
     pub kv_quant: String,
+    #[serde(default = "default_slots", skip_serializing_if = "is_default_slots")]
+    pub slots: u32,
     pub context_tokens: u32,
     pub prompt_tokens: u32,
     pub mode: BenchMode,
@@ -36,6 +38,14 @@ pub struct JsonOptions {
 
 fn default_kv_quant() -> String {
     "f16".to_owned()
+}
+
+fn default_slots() -> u32 {
+    1
+}
+
+fn is_default_slots(slots: &u32) -> bool {
+    *slots == 1
 }
 
 /// Measured CPU and GPU benchmark payload serialized into the JSON report.
@@ -100,6 +110,7 @@ impl CliJsonReport {
             options: JsonOptions {
                 quant: opts.quant.as_str().to_owned(),
                 kv_quant: opts.kv_quant.as_str().to_owned(),
+                slots: opts.slots,
                 context_tokens: opts.context_tokens,
                 prompt_tokens: opts.effective_prompt_tokens(),
                 mode: opts.mode,

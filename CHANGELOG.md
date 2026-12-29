@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-29
+
 ### Added
 - `--calibration <PATH>` CLI flag and strict partial/full JSON loader (`CalibrationConfig::from_json_file`, UTF-8 BOM-safe, `deny_unknown_fields`, range validation), plus optional uncalibrated `decode_launch_overhead_ms` (default `0.0`).
 - `--write-calibration <PATH>` in `tools/calibrate/calibrate.py` emitting exact `CalibrationConfig` JSON keys matching the active backend, plus placement-mismatch warnings when comparing `-ngl 0` CPU runs against GPU predictions.
@@ -14,10 +16,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Display/output filter flags `--fits`, `--arch <dense|moe>`, and `--family <NAME>` (bypassing the curated table cap in terminal output and filtering `models` in `--json`).
 - Weekly `.github/workflows/sync-models.yml` workflow and resilient retry/backoff + exit-code separation (`0` OK, `1` drift/error, `2` CLI error, `3` transient network/HTTP `429`/`5xx`) + `--self-test` in `scripts/sync_models.py` (now wired into `ci.yml`).
 - `CODE_OF_CONDUCT.md`.
+- `--explain` per-model memory breakdown (`Weights / KV / Ovhd / Memory` with `MiB`/`GiB` independent-rounding note and exact byte sums in `--json`), `TPOT` (`ms/tok`), `llama-cli`/`llama-server` inference flag hints (`-ngl`, `-ncmoe`, `-c`, `-np` when `slots > 1`, `-ctk`/`-ctv` when non-`F16` with Flash Attention note, `-` for `DoesNotFit`), and a `Context Limit` note distinguishing `config.json` `max_context` (`*`) from RULER-verified effective reasoning context length.
+- Backward-compatible `recommended_ncmoe: Option<u32>` and `tpot_ms: Option<f64>` fields on `ModelEvaluation` (`#[serde(default, skip_serializing_if = "Option::is_none")]`, preserving `schema_version = "1.0"`).
+- `--slots <N>` (`1..=128`, default `1`) scaling KV cache memory across `N` concurrent slots via byte-level multiplication (`slots * M_KV`, preserving `InterleavedSwa` sliding-window layers) while keeping decode, `TPOT`, prefill `TTFT`, and `exceeds_native_context` strictly single-stream; adds `LprBaseline::slots`, `JsonOptions::slots` (omitted when `1`), `_for_slots`/`_with_slots` public helpers, and `-c <ctx*slots> -np <slots>` hints (noting `llama-server` static partitioning vs. `-kvu`/`--kv-unified`).
 
 ### Fixed
 - Fixed `scripts/sync_models.py --write` writing CRLF line endings on Windows (`write_bytes` now enforces UTF-8 LF without BOM).
 - Clarified default curated table footer wording from `larger Too Large model(s) omitted` to `larger summary row(s) omitted` (`8 + 6 = 14` curated anchor rows), with singular-row unit test coverage.
+- Removed trailing whitespace padding on the final `llama.cpp Flags` column of the `--explain` breakdown table and suppressed table-only notes when filters match zero models.
+- Fixed dual-GPU identical-name `[PRIMARY]` tagging in `src/output/terminal.rs` by adding `PathLprEvaluation::adapter_id` (`Option<String>`, `skip_serializing_if = "Option::is_none"`) and matching by adapter ID with `device_name` fallback for legacy JSON.
+- Aligned `LprBaseline::for_workload` (`decode_kv_eval_tokens = prompt_tokens.max(context_tokens / 2)`) with `for_workload_with_options`, improved launch-overhead-floor bottleneck diagnostics, capped `run_compute_bench` non-positive `dt` retries at `8`, returned `None` instead of `0.0` for empty PCIe transfer timing samples, and hardened `tools/calibrate/calibrate.py` `--run-llama-bench` with `encoding="utf-8", errors="replace"` and BOM stripping.
+
+### Changed
+- Extracted shared `pub(crate) fn median` into `src/bench/mod.rs`, dropped a redundant `crate::engine::quant::` qualification, resolved all 18 `cargo clippy --all-targets --locked -- -D warnings` lints (including `# Safety` docs on the 4 `unsafe` CPU SIMD kernels), updated stale comments/docs (`METHODOLOGY.md`, `--help` `--standard`, `dxgi.rs`, `cpu_compute.rs`, `README.md` binary size), and upgraded `actions/setup-python` from `v5` to `v7` in `.github/workflows/sync-models.yml` (PR #4).
 
 ## [0.2.1] - 2026-12-25
 
@@ -79,7 +90,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Stdlib-only `tools/calibrate/calibrate.py` calibration harness supporting Windows PowerShell 5.1 UTF-16LE/UTF-8 BOM JSON inputs and automatic `-nopo 1 -dev none` guarding for pure-CPU `llama-bench` runs.
 - Documentation (`README.md`, `METHODOLOGY.md`, `docs/research_models_and_math.md`, `docs/research_windows_hw.md`) and GitHub Actions CI & Release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) with `< 8 MB` size check, `SHA256SUMS.txt`, and build provenance attestations.
 
-[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/cybort18/which-model-AI/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/cybort18/which-model-AI/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/cybort18/which-model-AI/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/cybort18/which-model-AI/compare/v0.1.0...v0.1.1

@@ -387,7 +387,7 @@ def run_self_test() -> int:
     assert cal_override == {"eta_bw_cpu_simd": 0.88, "eta_comp_cpu_int8": 0.32}, cal_override
 
     # 3. Verify BOM-safe JSON loading for UTF-8, UTF-8-BOM, and PowerShell 5.1 UTF-16LE-BOM.
-    sample_payload = {"schema_version": "1.0", "ok": True, "count": 26}
+    sample_payload = {"schema_version": "1.0", "ok": True, "count": 70}
     sample_json = json.dumps(sample_payload)
     with tempfile.TemporaryDirectory(prefix="which-model-ai-caltest-") as tmpdir:
         base = Path(tmpdir)
@@ -496,11 +496,18 @@ def main(argv: list[str] | None = None) -> int:
             threads=args.threads,
         )
         print(f"Running: {' '.join(cmd)}", file=sys.stderr)
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
         if proc.returncode != 0:
             print(f"Error: llama-bench exited with code {proc.returncode}:\n{proc.stderr}", file=sys.stderr)
             return 1
-        bench_rows = json.loads(proc.stdout)
+        bench_rows = json.loads(proc.stdout.lstrip("\ufeff"))
     else:
         if not args.llama_bench_json:
             print("Error: provide --llama-bench-json or --run-llama-bench.", file=sys.stderr)

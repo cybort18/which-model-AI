@@ -58,9 +58,7 @@ pub fn compute_stream_sizing(
     let desired_total = desired_per_array.saturating_mul(3);
 
     let ram_quarter = avail_phys_bytes / 4;
-    let max_total = ram_quarter
-        .min(STREAM_MAX_WORKING_SET_BYTES)
-        .max(STREAM_MIN_WORKING_SET_BYTES);
+    let max_total = ram_quarter.clamp(STREAM_MIN_WORKING_SET_BYTES, STREAM_MAX_WORKING_SET_BYTES);
 
     // Align per-array element count cleanly to `8 * threads` f64 elements (64 B per thread chunk).
     // When `desired_total <= max_total`, round UP to the next `elem_align` multiple (clamped
@@ -195,7 +193,7 @@ where
                 }
 
                 // Read-only streaming diagnostic pass (mirrors LLM autoregressive weight reads).
-                let read_iters = iters.min(5).max(1);
+                let read_iters = iters.clamp(1, 5);
                 let mut local_read_spans = Vec::with_capacity(read_iters);
                 for pass in 0..=read_iters {
                     barrier.wait();
@@ -335,7 +333,7 @@ unsafe fn stream_triad_avx2_fma(a: &mut [f64], b: &[f64], c: &[f64], scalar: f64
 
     // Scalar prologue until `a` is 32-byte aligned (required by `vmovntpd` streaming stores).
     let mut i = 0usize;
-    while i < len && (a_ptr.wrapping_add(i) as usize) % 32 != 0 {
+    while i < len && !(a_ptr.wrapping_add(i) as usize).is_multiple_of(32) {
         a[i] = b[i] + scalar * c[i];
         i += 1;
     }
@@ -383,7 +381,7 @@ unsafe fn stream_triad_avx512(a: &mut [f64], b: &[f64], c: &[f64], scalar: f64) 
 
     // Scalar prologue until `a` is 64-byte aligned (required by 512-bit streaming stores).
     let mut i = 0usize;
-    while i < len && (a_ptr.wrapping_add(i) as usize) % 64 != 0 {
+    while i < len && !(a_ptr.wrapping_add(i) as usize).is_multiple_of(64) {
         a[i] = b[i] + scalar * c[i];
         i += 1;
     }

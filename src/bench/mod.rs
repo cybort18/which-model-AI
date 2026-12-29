@@ -19,6 +19,20 @@ use crate::platform::{
     CpuBackend, CpuBenchConfig, CpuBenchmarkResult, CpuInfo, MemoryInfo, PlatformError,
 };
 
+pub(crate) fn median(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        sorted[mid]
+    } else {
+        0.5 * (sorted[mid - 1] + sorted[mid])
+    }
+}
+
 /// Generic portable [`CpuBackend`] implementation (runs without OS-specific core pinning).
 ///
 /// OS backends such as `platform::windows::WindowsPlatform` invoke [`benchmark_cpu_with_pinner`]
