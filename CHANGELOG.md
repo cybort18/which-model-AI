@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-30
+
 ### Changed
 - Added optional `qk_nope_head_dim` and `v_head_dim` fields to `KvAttentionConfig::Mla`, `KvCacheSpec::Mla`, `scripts/sync_models.py`, and the 3 MLA entries in `data/models.json` so uncompressed `Q*K^T + P*V` attention FLOPs use `(qk_nope + qk_rope + v_head_dim)` while keeping KV cache bytes and legacy MLA JSON fallback unchanged.
 - Documented uncompressed MLA attention FLOPs vs. absorbed decode, rounded/non-embedding model-card `active_params_b` vs. exact `moe_routing`, and `estimate_prefill_moe_offload` single-token lower bound vs. saturated 512-token upper bound in `METHODOLOGY.md`.
@@ -100,7 +102,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Stdlib-only `tools/calibrate/calibrate.py` calibration harness supporting Windows PowerShell 5.1 UTF-16LE/UTF-8 BOM JSON inputs and automatic `-nopo 1 -dev none` guarding for pure-CPU `llama-bench` runs.
 - Documentation (`README.md`, `METHODOLOGY.md`, `docs/research_models_and_math.md`, `docs/research_windows_hw.md`) and GitHub Actions CI & Release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) with `< 8 MB` size check, `SHA256SUMS.txt`, and build provenance attestations.
 
-[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/cybort18/which-model-AI/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/cybort18/which-model-AI/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/cybort18/which-model-AI/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/cybort18/which-model-AI/compare/v0.1.1...v0.2.0
