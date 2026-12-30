@@ -54,10 +54,14 @@ pub enum KvAttentionConfig {
         local_layers: u32,
         sliding_window: u32,
     },
-    /// Multi-head Latent Attention (`DeepSeek-V2-Lite`, arXiv:2405.04434).
+    /// Multi-head Latent Attention (`DeepSeek-V2-Lite`, GLM-4.7-Flash, DeepSeek-R1, arXiv:2405.04434).
     Mla {
         kv_lora_rank: u32,
         qk_rope_head_dim: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        qk_nope_head_dim: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v_head_dim: Option<u32>,
     },
 }
 
@@ -124,10 +128,14 @@ impl ModelEntry {
             KvAttentionConfig::Mla {
                 kv_lora_rank,
                 qk_rope_head_dim,
+                qk_nope_head_dim,
+                v_head_dim,
             } => KvCacheSpec::Mla {
                 num_layers: self.num_layers,
                 kv_lora_rank,
                 qk_rope_head_dim,
+                qk_nope_head_dim,
+                v_head_dim,
             },
         };
 

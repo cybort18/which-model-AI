@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Added optional `qk_nope_head_dim` and `v_head_dim` fields to `KvAttentionConfig::Mla`, `KvCacheSpec::Mla`, `scripts/sync_models.py`, and the 3 MLA entries in `data/models.json` so uncompressed `Q*K^T + P*V` attention FLOPs use `(qk_nope + qk_rope + v_head_dim)` while keeping KV cache bytes and legacy MLA JSON fallback unchanged.
+- Documented uncompressed MLA attention FLOPs vs. absorbed decode, rounded/non-embedding model-card `active_params_b` vs. exact `moe_routing`, and `estimate_prefill_moe_offload` single-token lower bound vs. saturated 512-token upper bound in `METHODOLOGY.md`.
+- Aligned `NO_COLOR=""` handling with `no-color.org` (empty string no longer disables color on a TTY; non-empty values still disable color).
+- Added non-default `(KV ...)` suffix to `CAPACITY TIERS` and `COMPATIBLE OPEN-WEIGHT MODELS` section headers, smoothed `format_bytes_compact` rollover at `1023.95 MiB` -> `1.00 GiB`, and added `skip_serializing_if` symmetry on `LprBaseline::slots` (omitted when `1`).
+
+### Fixed
+- `LprBaseline::for_workload_with_options(quant, 0, kv_dtype, 0)` now returns `prompt_tokens = 0` and `decode_kv_eval_tokens = 0` cleanly when `context_tokens == 0`.
+- Capped UMA GPU bandwidth buffer `uma_safe_single` with `.min(avail_phys / 4)` so severe low-RAM hosts (`< 192 MiB` free) never allocate above `25%` of available RAM for a single buffer.
+
 ## [0.2.2] - 2026-12-29
 
 ### Added

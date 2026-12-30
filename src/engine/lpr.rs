@@ -39,6 +39,10 @@ fn default_slots() -> u32 {
     1
 }
 
+fn is_default_slots(slots: &u32) -> bool {
+    *slots == 1
+}
+
 /// Standardized LPR v1.0 workload parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LprBaseline {
@@ -47,7 +51,7 @@ pub struct LprBaseline {
     pub kv_dtype: KvCacheDtype,
     pub prompt_tokens: u32,
     pub decode_kv_eval_tokens: u32,
-    #[serde(default = "default_slots")]
+    #[serde(default = "default_slots", skip_serializing_if = "is_default_slots")]
     pub slots: u32,
 }
 
@@ -109,15 +113,20 @@ impl LprBaseline {
         kv_dtype: KvCacheDtype,
         prompt_tokens: u32,
     ) -> Self {
-        let max_ctx = if context_tokens == 0 {
-            1
-        } else {
-            context_tokens
-        };
+        if context_tokens == 0 {
+            return Self {
+                quant,
+                context_tokens: 0,
+                kv_dtype,
+                prompt_tokens: 0,
+                decode_kv_eval_tokens: 0,
+                slots: 1,
+            };
+        }
         let clamped_prompt = if prompt_tokens == 0 {
             1
-        } else if prompt_tokens > max_ctx {
-            max_ctx
+        } else if prompt_tokens > context_tokens {
+            context_tokens
         } else {
             prompt_tokens
         };

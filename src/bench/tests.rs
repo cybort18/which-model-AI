@@ -282,6 +282,19 @@ fn gpu_bandwidth_buffer_sizing_enforces_cache_bust_caps_uma_safety_and_floor() {
     assert_eq!(uma_tight, 100 * MIB);
     assert!(uma_tight >= GPU_BW_MIN_BUFFER_BYTES);
 
+    // UMA under severe low-RAM pressure (64 MiB free): never exceeds avail_phys / 4 (16 MiB)
+    let uma_low_ram = compute_gpu_bandwidth_buffer_bytes(
+        192 * MIB,
+        5_400 * MIB,
+        2 * GIB,
+        4 * GIB,
+        GpuMemoryArchitecture::UnifiedUma,
+        Some(64 * MIB),
+    )
+    .expect("UMA 64 MiB low-RAM sizing");
+    assert_eq!(uma_low_ram, 16 * MIB);
+    assert!(uma_low_ram <= 64 * MIB / 4);
+
     // 16 MiB floor respected when 80 MiB budget gives 20 MiB quarter and target is tiny
     let floored = compute_gpu_bandwidth_buffer_bytes(
         4 * MIB,

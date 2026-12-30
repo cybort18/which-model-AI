@@ -582,6 +582,8 @@ fn kv_cache_mla_deepseek_v2_lite_exact() {
         num_layers: 27,
         kv_lora_rank: 512,
         qk_rope_head_dim: 64,
+        qk_nope_head_dim: None,
+        v_head_dim: None,
     };
     assert_eq!(
         deepseek_mla.kv_cache_bytes(4096, KvCacheDtype::F16),
@@ -592,6 +594,68 @@ fn kv_cache_mla_deepseek_v2_lite_exact() {
         121.5,
         1e-9
     ));
+
+    // Uncompressed MLA attention FLOPs use (qk_nope + qk_rope + v_head_dim) when both optional
+    // fields are set; falls back to 2 * head_dim when omitted (legacy JSON compatibility).
+    let glm47 = ModelSpec {
+        total_params_b: 29.943,
+        active_params_b: 3.0,
+        num_layers: 47,
+        num_attention_heads: 20,
+        head_dim: 102,
+        kv_spec: KvCacheSpec::Mla {
+            num_layers: 47,
+            kv_lora_rank: 512,
+            qk_rope_head_dim: 64,
+            qk_nope_head_dim: Some(192),
+            v_head_dim: Some(256),
+        },
+        vocab_size: 154_880,
+        tied_embeddings: false,
+        moe_routing: None,
+    };
+    assert_eq!(glm47.kv_spec.kv_cache_bytes(4096, KvCacheDtype::F16), 221_773_824);
+    let glm_dec_attn = decode_flops_per_token(&glm47, 1024) - 2.0 * 3.0 * 1e9;
+    assert!(approx_eq(glm_dec_attn, 2.0 * 47.0 * 1024.0 * 20.0 * 512.0, 1e-9));
+    let glm_pf_attn = prefill_total_flops(&glm47, 1024) - 2.0 * 3.0 * 1e9 * 1024.0;
+    assert!(approx_eq(glm_pf_attn, 47.0 * 1024.0 * 1024.0 * 20.0 * 512.0, 1e-9));
+
+    let r1 = ModelSpec {
+        total_params_b: 671.026,
+        active_params_b: 37.0,
+        num_layers: 61,
+        num_attention_heads: 128,
+        head_dim: 56,
+        kv_spec: KvCacheSpec::Mla {
+            num_layers: 61,
+            kv_lora_rank: 512,
+            qk_rope_head_dim: 64,
+            qk_nope_head_dim: Some(128),
+            v_head_dim: Some(128),
+        },
+        vocab_size: 129_280,
+        tied_embeddings: false,
+        moe_routing: None,
+    };
+    assert_eq!(r1.kv_spec.kv_cache_bytes(4096, KvCacheDtype::F16), 287_834_112);
+    let r1_dec_attn = decode_flops_per_token(&r1, 2048) - 2.0 * 37.0 * 1e9;
+    assert!(approx_eq(r1_dec_attn, 2.0 * 61.0 * 2048.0 * 128.0 * 320.0, 1e-9));
+    let r1_pf_attn = prefill_total_flops(&r1, 512) - 2.0 * 37.0 * 1e9 * 512.0;
+    assert!(approx_eq(r1_pf_attn, 61.0 * 512.0 * 512.0 * 128.0 * 320.0, 1e-9));
+
+    // Legacy MLA JSON without qk_nope_head_dim / v_head_dim deserializes cleanly and falls back.
+    let legacy_mla: KvCacheSpec = serde_json::from_str(
+        r#"{"Mla":{"num_layers":61,"kv_lora_rank":512,"qk_rope_head_dim":64}}"#,
+    )
+    .unwrap();
+    let r1_legacy = ModelSpec {
+        kv_spec: legacy_mla,
+        ..r1
+    };
+    let legacy_dec_attn = decode_flops_per_token(&r1_legacy, 2048) - 2.0 * 37.0 * 1e9;
+    assert!(approx_eq(legacy_dec_attn, 4.0 * 61.0 * 2048.0 * 128.0 * 56.0, 1e-9));
+    let legacy_pf_attn = prefill_total_flops(&r1_legacy, 512) - 2.0 * 37.0 * 1e9 * 512.0;
+    assert!(approx_eq(legacy_pf_attn, 2.0 * 61.0 * 512.0 * 512.0 * 128.0 * 56.0, 1e-9));
 }
 
 #[test]
@@ -2492,11 +2556,22 @@ fn tpot_and_slots_scale_memory_only_and_preserve_iswa_and_single_stream_perf() {
     // Single-stream WDDM spilled TPS uses active 1-request KV, not multiplied by slots
     assert!(moe_s16.decode_tps > 0.0);
 
-    // 6. LprBaseline legacy JSON without `slots` deserializes as `slots == 1`
-    let mut raw_base: serde_json::Value = serde_json::to_value(LprBaseline::v1_0()).unwrap();
-    raw_base.as_object_mut().unwrap().remove("slots");
-    let decoded_base: LprBaseline = serde_json::from_value(raw_base).unwrap();
+    // 6. LprBaseline slots JSON symmetry (omitted at 1, emitted at 4, legacy missing -> 1)
+    let base_1_val: serde_json::Value = serde_json::to_value(LprBaseline::v1_0()).unwrap();
+    assert!(base_1_val.get("slots").is_none());
+    let decoded_base: LprBaseline = serde_json::from_value(base_1_val).unwrap();
     assert_eq!(decoded_base.slots, 1);
+
+    let base_4 = LprBaseline::for_workload_with_slots(QuantFormat::Q4_K_M, 4096, KvCacheDtype::F16, 1024, 4);
+    let base_4_val: serde_json::Value = serde_json::to_value(base_4).unwrap();
+    assert_eq!(base_4_val["slots"].as_u64(), Some(4));
+
+    // 7. LprBaseline::for_workload_with_options(Q, 0, F16, 0) keeps prompt & decode_kv at 0
+    let zero_base = LprBaseline::for_workload_with_options(QuantFormat::Q4_K_M, 0, KvCacheDtype::F16, 0);
+    assert_eq!(zero_base.context_tokens, 0);
+    assert_eq!(zero_base.prompt_tokens, 0);
+    assert_eq!(zero_base.decode_kv_eval_tokens, 0);
+    assert_eq!(zero_base.slots, 1);
 }
 
 #[test]

@@ -111,11 +111,15 @@ def extract_text_config(cfg: dict[str, Any]) -> dict[str, Any]:
 def derive_kv_attention(entry: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     num_layers = int(cfg.get("num_hidden_layers") or cfg["num_layers"])
     if cfg.get("kv_lora_rank") and cfg.get("qk_rope_head_dim"):
-        return {
+        mla: dict[str, Any] = {
             "kind": "mla",
             "kv_lora_rank": int(cfg["kv_lora_rank"]),
             "qk_rope_head_dim": int(cfg["qk_rope_head_dim"]),
         }
+        if cfg.get("qk_nope_head_dim") and cfg.get("v_head_dim"):
+            mla["qk_nope_head_dim"] = int(cfg["qk_nope_head_dim"])
+            mla["v_head_dim"] = int(cfg["v_head_dim"])
+        return mla
 
     sliding_window = cfg.get("sliding_window")
     layer_types = cfg.get("layer_types")
@@ -242,6 +246,12 @@ def validate_registry_local(path: Path, data: dict[str, Any]) -> list[str]:
         elif kind == "mla":
             if int(kv.get("kv_lora_rank", 0)) <= 0 or int(kv.get("qk_rope_head_dim", 0)) <= 0:
                 errors.append(f"{repo}: invalid MLA dimensions")
+            nope = kv.get("qk_nope_head_dim")
+            v_dim = kv.get("v_head_dim")
+            if (nope is None) != (v_dim is None):
+                errors.append(f"{repo}: qk_nope_head_dim and v_head_dim must both be set or both omitted")
+            elif nope is not None and (int(nope) <= 0 or int(v_dim) <= 0):
+                errors.append(f"{repo}: invalid MLA qk_nope_head_dim={nope} or v_head_dim={v_dim}")
         elif kind != "standard_gqa":
             errors.append(f"{repo}: unknown kv_attention.kind={kind!r}")
 
@@ -389,7 +399,25 @@ def run_self_test() -> int:
     })
     assert hunyuan == {"moe_layers": 32, "routed_expert_params_b": 77.309, "active_routed_params_b": 9.664}, hunyuan
 
-    print("sync_models self-test PASSED: retry_backoff=OK, transient_503=OK, no_retry_404=OK, moe_routing=OK")
+    mla = derive_kv_attention(
+        {"kv_attention": {"kind": "mla", "kv_lora_rank": 512, "qk_rope_head_dim": 64}},
+        {
+            "num_hidden_layers": 61,
+            "kv_lora_rank": 512,
+            "qk_rope_head_dim": 64,
+            "qk_nope_head_dim": 128,
+            "v_head_dim": 128,
+        },
+    )
+    assert mla == {
+        "kind": "mla",
+        "kv_lora_rank": 512,
+        "qk_rope_head_dim": 64,
+        "qk_nope_head_dim": 128,
+        "v_head_dim": 128,
+    }, mla
+
+    print("sync_models self-test PASSED: retry_backoff=OK, transient_503=OK, no_retry_404=OK, moe_routing=OK, mla_dims=OK")
     return 0
 
 

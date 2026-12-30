@@ -210,7 +210,8 @@ mod tests {
         assert!(!should_use_color(true, true, None, true));
         assert!(!should_use_color(false, false, None, true));
         assert!(!should_use_color(false, true, Some("1"), true));
-        assert!(!should_use_color(false, true, Some(""), true));
+        assert!(!should_use_color(false, true, Some("0"), true));
+        assert!(should_use_color(false, true, Some(""), true));
         assert!(!should_use_color(false, true, None, false));
     }
 
@@ -445,6 +446,8 @@ mod tests {
         let rendered = render_terminal_report(&opts, &snap, &lpr_q8, &models_q8, &cfg, false);
         assert_strictly_plain_ascii(&rendered);
         assert!(rendered.contains("(KV q8_0)"));
+        assert!(rendered.contains("CAPACITY TIERS (Q4_K_M @ 4096 ctx, 3K prompt) (KV q8_0)"));
+        assert!(rendered.contains("COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 3K prompt) (KV q8_0)"));
         assert!(rendered.contains("3K Prompt"));
         assert!(rendered.contains("KV: Q8_0 (1.0625 B/elem)"));
         assert!(!rendered.contains("KV: F16 (2.0 B/elem)"));
@@ -1102,6 +1105,10 @@ mod tests {
             format_llama_cpp_flags(&huge_ev, 4),
             "-ngl 49 -c 4194304 -np 4 -ctk q8_0 -ctv q8_0"
         );
+        // Near-GiB MiB formatting switches smoothly to 1.00 GiB at >= 1023.95 MiB.
+        use crate::output::terminal::format_bytes_compact;
+        assert_eq!(format_bytes_compact(1_073_741_823), "1.00 GiB");
+        assert_eq!(format_bytes_compact(1_073_678_909), "1023.9 MiB");
         assert_eq!(
             format_llama_cpp_flags(&huge_ev, 1),
             "-ngl 49 -c 1048576 -ctk q8_0 -ctv q8_0"

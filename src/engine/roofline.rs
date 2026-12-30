@@ -479,12 +479,20 @@ pub enum KvCacheSpec {
         head_dim: u32,
         sliding_window: u32,
     },
-    /// Multi-head Latent Attention (`DeepSeek-V2-Lite`, DeepSeek-V2/V3/R1, arXiv:2405.04434):
+    /// Multi-head Latent Attention (`DeepSeek-V2-Lite`, DeepSeek-V2/V3/R1, GLM-4.7-Flash, arXiv:2405.04434):
     /// `M_KV(C) = num_layers * (kv_lora_rank + qk_rope_head_dim) * b_kv * C`.
+    ///
+    /// When both optional `qk_nope_head_dim` and `v_head_dim` are present, attention FLOPs use
+    /// the uncompressed `Q*K^T + P*V` head-dimension sum `(qk_nope_head_dim + qk_rope_head_dim + v_head_dim)`
+    /// (absorbed latent decode uses a different form); otherwise falls back to `2 * ModelSpec::head_dim`.
     Mla {
         num_layers: u32,
         kv_lora_rank: u32,
         qk_rope_head_dim: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        qk_nope_head_dim: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v_head_dim: Option<u32>,
     },
     /// Canonical abstract GQA curve for model-agnostic LPR v1.0 solving:
     /// `40.5 * sqrt(P_B)` KiB/tok at FP16 (scaled by `b_kv / 2.0`).
@@ -562,6 +570,7 @@ impl KvCacheSpec {
                 num_layers,
                 kv_lora_rank,
                 qk_rope_head_dim,
+                ..
             } => {
                 let latent_dim = (kv_lora_rank as f64) + (qk_rope_head_dim as f64);
                 (num_layers as f64) * latent_dim * b_kv * c
@@ -851,10 +860,23 @@ pub fn decode_flops_per_token(model: &ModelSpec, kv_eval_tokens: u32) -> f64 {
         }
         _ => (model.num_layers as f64) * (kv_eval_tokens as f64),
     };
-    let attn_flops = 4.0
-        * effective_layer_tokens
-        * (model.num_attention_heads as f64)
-        * (model.head_dim as f64);
+    let attn_flops = match model.kv_spec {
+        KvCacheSpec::Mla {
+            qk_rope_head_dim,
+            qk_nope_head_dim: Some(nope),
+            v_head_dim: Some(v),
+            ..
+        } => {
+            2.0 * effective_layer_tokens
+                * (model.num_attention_heads as f64)
+                * ((nope + qk_rope_head_dim + v) as f64)
+        }
+        _ => {
+            4.0 * effective_layer_tokens
+                * (model.num_attention_heads as f64)
+                * (model.head_dim as f64)
+        }
+    };
     linear_flops + attn_flops
 }
 
@@ -1538,10 +1560,23 @@ pub fn prefill_total_flops(model: &ModelSpec, prompt_tokens: u32) -> f64 {
         }
         _ => (model.num_layers as f64) * s * s,
     };
-    let causal_attn_flops = 2.0
-        * effective_pair_area
-        * (model.num_attention_heads as f64)
-        * (model.head_dim as f64);
+    let causal_attn_flops = match model.kv_spec {
+        KvCacheSpec::Mla {
+            qk_rope_head_dim,
+            qk_nope_head_dim: Some(nope),
+            v_head_dim: Some(v),
+            ..
+        } => {
+            effective_pair_area
+                * (model.num_attention_heads as f64)
+                * ((nope + qk_rope_head_dim + v) as f64)
+        }
+        _ => {
+            2.0 * effective_pair_area
+                * (model.num_attention_heads as f64)
+                * (model.head_dim as f64)
+        }
+    };
     linear_flops + causal_attn_flops
 }
 

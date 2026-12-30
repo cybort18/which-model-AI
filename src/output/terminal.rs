@@ -89,20 +89,22 @@ pub fn should_use_color(
     if no_color_flag || !is_tty || !vt_enabled {
         return false;
     }
-    no_color_env.is_none()
+    no_color_env.is_none_or(str::is_empty)
 }
 
 /// Resolves live color enablement for the current process stdout.
 #[must_use]
 pub fn resolve_stdout_color(no_color_flag: bool) -> bool {
-    let no_color_env = std::env::var_os("NO_COLOR").map(|v| v.to_string_lossy().into_owned());
+    let no_color_env = std::env::var_os("NO_COLOR");
+    let no_color_set = no_color_env.as_deref().is_some_and(|v| !v.is_empty());
+    let no_color_str = no_color_env.map(|v| v.to_string_lossy().into_owned());
     let is_tty = std::io::stdout().is_terminal();
-    let vt_enabled = if !no_color_flag && no_color_env.is_none() && is_tty {
+    let vt_enabled = if !no_color_flag && !no_color_set && is_tty {
         enable_windows_vt_if_tty()
     } else {
         false
     };
-    should_use_color(no_color_flag, is_tty, no_color_env.as_deref(), vt_enabled)
+    should_use_color(no_color_flag, is_tty, no_color_str.as_deref(), vt_enabled)
 }
 
 #[derive(Clone, Copy)]
@@ -300,7 +302,7 @@ pub fn render_terminal_report(
         out,
         "{}",
         st.bold(&format!(
-            "CAPACITY TIERS ({} @ {} ctx, {} prompt){slots_suffix}",
+            "CAPACITY TIERS ({} @ {} ctx, {} prompt){kv_suffix}{slots_suffix}",
             opts.quant, opts.context_tokens, prompt_label
         ))
     );
@@ -335,7 +337,7 @@ pub fn render_terminal_report(
         out,
         "{}",
         st.bold(&format!(
-            "COMPATIBLE OPEN-WEIGHT MODELS ({} @ {} ctx, {} prompt){slots_suffix}",
+            "COMPATIBLE OPEN-WEIGHT MODELS ({} @ {} ctx, {} prompt){kv_suffix}{slots_suffix}",
             opts.quant, opts.context_tokens, prompt_label
         ))
     );
@@ -1111,12 +1113,14 @@ fn format_tpot_ms(tpot_ms: Option<f64>) -> String {
     }
 }
 
-fn format_bytes_compact(bytes: u64) -> String {
+pub(crate) fn format_bytes_compact(bytes: u64) -> String {
     if bytes == 0 {
         "0.0 MiB".to_owned()
     } else if bytes < BYTES_PER_GIB as u64 {
         let mib = bytes as f64 / BYTES_PER_MIB;
-        if mib < 0.01 {
+        if mib >= 1023.95 {
+            "1.00 GiB".to_owned()
+        } else if mib < 0.01 {
             "<0.01 MiB".to_owned()
         } else if mib < 1.0 {
             format!("{mib:.2} MiB")

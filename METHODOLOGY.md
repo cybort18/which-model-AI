@@ -62,10 +62,11 @@ Registry evaluations use each model's exact verified `config.json` attention geo
    ```text
    M_KV_ISWA(C) = 2 * H_kv * d_h * b_kv * (L_global * C + L_local * min(C, W))
    ```
-3. **Multi-head Latent Attention (`MLA`, DeepSeek-V2-Lite, arXiv:2405.04434):**
+3. **Multi-head Latent Attention (`MLA`, DeepSeek-V2-Lite, GLM-4.7-Flash, DeepSeek-R1, arXiv:2405.04434):**
    ```text
    M_KV_MLA(C) = L * (d_kv_lora + d_qk_rope) * b_kv * C
    ```
+   When `qk_nope_head_dim` and `v_head_dim` are present in `data/models.json`, attention FLOPs use the uncompressed `Q*K^T + P*V` sum `(d_qk_nope + d_qk_rope + d_v)` (`2 * L * S_eval * H_q * (d_qk_nope + d_qk_rope + d_v)` decode; `L * S^2 * H_q * (d_qk_nope + d_qk_rope + d_v)` causal prefill), noting that absorbed latent decode in `llama.cpp` uses a different form (`kv_lora_rank + qk_rope_head_dim` for K and `kv_lora_rank` for V plus `S`-independent projection cost). Omitting those optional fields falls back to `2 * head_dim`.
 4. **Canonical Abstract GQA Curve (for model-agnostic LPR v1.0 solving):**
    Fitted across 18 verified dense GQA models (1.2B-72.7B, `R^2 = 0.756`):
    ```text
@@ -217,7 +218,9 @@ Issue `#34640` (`271.7 t/s pp512` on Ryzen 5 5600X with `-ngl 0`) was explicitly
 3. **Asymmetric Flex-Mode RAM:**
    Laptops populated with asymmetric DIMMs (e.g., 8 GiB + 4 GiB DDR4-3200) run dual-channel (~51.2 GB/s theoretical) in the lower symmetric window and drop to single-channel (~25.6 GB/s) in the upper asymmetric region. Live STREAM measurements reflect whichever physical DRAM region Windows allocates at benchmark time; results can vary between single- and dual-channel bands when system memory is heavily occupied.
 4. **MoE Routed-Expert Offload (`--n-cpu-moe` / `-ncmoe K`):**
-   For the 11 sparse MoE models in `data/models.json` with Hugging Face `config.json`-verified `moe_routing` metadata (`moe_layers`, `routed_expert_params_b`, `active_routed_params_b`), discrete-GPU overflow evaluation compares both uniform layer splitting (`-ngl K`) and expert-only offloading (`-ncmoe K`, keeping attention, KV cache, dense leading layers, shared experts, embeddings, and `(M - K)` layers' routed experts in VRAM while placing `K` layers' routed experts in RAM) and reports whichever fitting option yields higher decode throughput. Because this repository has not yet collected paired discrete-GPU `llama-bench -ncmoe` runs, `-ncmoe K` currently uses `1 * hybrid_sync_latency_ms` (`0.25 ms`) as an optimistic analytical floor rather than a calibrated per-layer round-trip constant.
+   For the 11 sparse MoE models in `data/models.json` with Hugging Face `config.json`-verified `moe_routing` metadata (`moe_layers`, `routed_expert_params_b`, `active_routed_params_b`), discrete-GPU overflow evaluation compares both uniform layer splitting (`-ngl K`) and expert-only offloading (`-ncmoe K`, keeping attention, KV cache, dense leading layers, shared experts, embeddings, and `(M - K)` layers' routed experts in VRAM while placing `K` layers' routed experts in RAM) and reports whichever fitting option yields higher decode throughput. Note two known analytical simplifications pending paired discrete-GPU `llama-bench -ncmoe` runs:
+   - `moe_routing` matches exact `config.json` shard dimensions, while `active_params_b` preserves rounded/non-embedding model-card figures (so `total - routed` can exceed `active - active_routed` on some entries such as `ERNIE-4.5-21B-A3B-Thinking`, `Trinity-Mini`, `GLM-4.7-Flash`, `GLM-4.5-Air`, and `DeepSeek-R1`).
+   - `estimate_prefill_moe_offload` reads `active_routed_params_b` per micro-batch (single-token lower bound); uniform routing over `n_ubatch = 512` touches nearly all `routed_expert_params_b` (saturated upper bound), while real prompts are topic-clustered in between. `-ncmoe K` also uses `1 * hybrid_sync_latency_ms` (`0.25 ms`) as an optimistic analytical floor rather than a calibrated per-layer round-trip constant.
 5. **Per-Token Decode Launch Overhead (`decode_launch_overhead_ms`):**
    Single-device decode defaults to `decode_launch_overhead_ms = 0.0` (no uncalibrated universal constant assumed across CUDA, Vulkan, Metal, and CPU backends), so theoretical decode throughput on very small (`< 1B`) or ultra-sparse MoE models on high-bandwidth discrete GPUs represents a bandwidth upper bound. Users and calibration runs can supply an explicit additive floor via `--calibration <PATH>`.
 

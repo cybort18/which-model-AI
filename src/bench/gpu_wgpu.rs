@@ -197,8 +197,11 @@ pub fn compute_gpu_bandwidth_buffer_bytes(
         && let Some(avail_phys) = host_avail_phys_bytes
         && avail_phys > 0
     {
-        // Keep 3 buffers <= ~25% of immediately available host RAM to prevent swap freezes.
-        let uma_safe_single = (avail_phys / 12).max(GPU_BW_MIN_BUFFER_BYTES);
+        // Keep 3 buffers <= ~25% of immediately available host RAM to prevent swap freezes,
+        // and never exceed 25% of free RAM for a single buffer when avail_phys < 192 MiB.
+        let uma_safe_single = (avail_phys / 12)
+            .max(GPU_BW_MIN_BUFFER_BYTES)
+            .min(avail_phys / 4);
         upper_cap = upper_cap.min(uma_safe_single);
     }
 

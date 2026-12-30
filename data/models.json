@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "verified_date": "2026-12-26",
+  "verified_date": "2026-12-29",
   "models": [
     {
       "name": "SmolLM2-135M-Instruct",
@@ -936,7 +936,9 @@
       "kv_attention": {
         "kind": "mla",
         "kv_lora_rank": 512,
-        "qk_rope_head_dim": 64
+        "qk_rope_head_dim": 64,
+        "qk_nope_head_dim": 128,
+        "v_head_dim": 128
       },
       "moe_routing": {
         "moe_layers": 26,
@@ -1090,7 +1092,9 @@
       "kv_attention": {
         "kind": "mla",
         "kv_lora_rank": 512,
-        "qk_rope_head_dim": 64
+        "qk_rope_head_dim": 64,
+        "qk_nope_head_dim": 192,
+        "v_head_dim": 256
       },
       "moe_routing": {
         "moe_layers": 46,
@@ -1363,7 +1367,9 @@
       "kv_attention": {
         "kind": "mla",
         "kv_lora_rank": 512,
-        "qk_rope_head_dim": 64
+        "qk_rope_head_dim": 64,
+        "qk_nope_head_dim": 128,
+        "v_head_dim": 128
       },
       "moe_routing": {
         "moe_layers": 58,
