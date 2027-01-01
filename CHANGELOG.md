@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.4] - 2027-01-01
+
 ### Fixed
 - Fixed Qualcomm DXGI vendor ID mapping (`0x4D4F4351` alongside Vulkan `0x5143`, replacing truncated `0x4D4F`) in `GpuVendor::from_pci_vendor_id`.
 - Fixed GPU compute-class inference (`GpuComputeClass::infer`) using ASCII token-boundary matching (`contains_token`): routed non-matrix Turing `T400`/`T600`/`T1000`, `Tesla P/M/K`, non-RTX `Titan X`, Maxwell `920MX`/`930MX`/`940MX`, Polaris `RX 550`–`590` / `RX 550X`–`590X`, `Radeon VII`, and RDNA 1 `RX 5300`/`5500`/`5600`/`5700` to `LegacyNonMatrix`; added `V100`/`GV100`/`A16`/`A2`/`A800`/`H800`/`H20`/`L2`/`L20` to `NvidiaTensor` and `R9700` to `AmdRdnaDiscrete`; added RDNA 3.5 `8040S`/`860M`/`840M` to `ModernUmaIgpu`; and routed Meteor Lake Xe-LPG `Intel(R) Arc(TM) Graphics` (no XMX) to `GenericIntegrated` instead of `IntelXmx`.
@@ -119,7 +121,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Stdlib-only `tools/calibrate/calibrate.py` calibration harness supporting Windows PowerShell 5.1 UTF-16LE/UTF-8 BOM JSON inputs and automatic `-nopo 1 -dev none` guarding for pure-CPU `llama-bench` runs.
 - Documentation (`README.md`, `METHODOLOGY.md`, `docs/research_models_and_math.md`, `docs/research_windows_hw.md`) and GitHub Actions CI & Release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) with `< 8 MB` size check, `SHA256SUMS.txt`, and build provenance attestations.
 
-[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/cybort18/which-model-AI/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/cybort18/which-model-AI/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/cybort18/which-model-AI/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/cybort18/which-model-AI/compare/v0.2.0...v0.2.1
