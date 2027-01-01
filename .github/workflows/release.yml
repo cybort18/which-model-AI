@@ -85,11 +85,59 @@ jobs:
             dist/which-model-ai-windows-x86_64.exe
             dist/SHA256SUMS.txt
 
+      - name: Extract release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.TrimStart('v')
+          $lines = Get-Content -LiteralPath 'CHANGELOG.md' -Encoding UTF8
+          $startHeader = "## [$ver]"
+          $startIdx = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i].StartsWith($startHeader)) {
+              $startIdx = $i + 1
+              break
+            }
+          }
+          if ($startIdx -lt 0) {
+            throw "CHANGELOG.md does not contain a section starting with '$startHeader'."
+          }
+          $endIdx = $lines.Count
+          for ($i = $startIdx; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^## \[' -or $lines[$i] -match '^\[[^\]]+\]:\s+https://') {
+              $endIdx = $i
+              break
+            }
+          }
+          $bodyLines = $lines[$startIdx..($endIdx - 1)]
+          $body = (($bodyLines -join "`n").Trim())
+          if ([string]::IsNullOrWhiteSpace($body)) {
+            throw "Extracted CHANGELOG.md section for '$ver' is empty."
+          }
+          $compareLink = $null
+          $linkPrefix = "[$ver]: "
+          foreach ($l in $lines) {
+            if ($l.StartsWith($linkPrefix)) {
+              $compareLink = $l.Substring($linkPrefix.Length).Trim()
+              break
+            }
+          }
+          $notes = if ($compareLink) {
+            "$body`n`n**Full Changelog**: $compareLink`n"
+          } else {
+            "$body`n"
+          }
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\RELEASE_NOTES.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "Extracted release notes for $tag ($($notes.Length) chars):"
+          Get-Content -LiteralPath 'dist\RELEASE_NOTES.md'
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: dist/RELEASE_NOTES.md
+          generate_release_notes: false
           files: |
             dist/which-model-ai-windows-x86_64.exe
             dist/SHA256SUMS.txt
