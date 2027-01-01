@@ -20,9 +20,17 @@ jobs:
 
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting (rustfmt)
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy lints (warnings denied)
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Run unit tests (warnings denied)
         shell: pwsh
@@ -37,6 +45,42 @@ jobs:
           $env:RUSTDOCFLAGS = '-D warnings'
           cargo doc --no-deps --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release binary and run end-to-end --quick --json smoke test
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = '-D warnings'
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $exe = 'target\release\which-model-ai.exe'
+          $sizeBytes = (Get-Item -LiteralPath $exe).Length
+          Write-Host "CI release exe size: $sizeBytes bytes"
+          if ($sizeBytes -ge 8000000) {
+            throw "Release binary exceeds 8 MB limit: $sizeBytes bytes"
+          }
+
+          $vi = (Get-Item -LiteralPath $exe).VersionInfo
+          if ([string]::IsNullOrWhiteSpace($vi.ProductName) -or [string]::IsNullOrWhiteSpace($vi.FileVersion) -or [string]::IsNullOrWhiteSpace($vi.OriginalFilename)) {
+            throw "Release binary is missing required Windows PE VERSIONINFO metadata."
+          }
+
+          $rawJson = & $exe --quick --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = ($rawJson | Out-String) | ConvertFrom-Json
+          if ($report.schema_version -ne '1.0') {
+            throw "Unexpected schema_version: $($report.schema_version)"
+          }
+          if ($report.models.Count -ne 70) {
+            throw "Expected 70 models in JSON report, got $($report.models.Count)"
+          }
+          if ($report.benchmarks.cpu.ram_bandwidth_gb_s -le 0 -or $report.benchmarks.cpu.fp32_gflops -le 0) {
+            throw "CPU benchmark returned non-positive measurements."
+          }
+          if ($report.lpr.primary_path.interactive.max_params_b -le 0) {
+            throw "LPR interactive max_params_b must be positive."
+          }
+          Write-Host "Smoke test OK: LPR-$($report.lpr.primary_path.interactive.max_params_b.ToString('F1'))B, models=$($report.models.Count), CPU STREAM=$($report.benchmarks.cpu.ram_bandwidth_gb_s.ToString('F2')) GB/s"
 
       - name: Validate Python tooling, model registry, and run.ps1 syntax
         shell: pwsh

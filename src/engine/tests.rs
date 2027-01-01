@@ -16,12 +16,12 @@ use crate::engine::roofline::{
     effective_cpu_prefill_flops_per_sec, effective_gpu_bandwidth_bytes_per_sec,
     effective_gpu_prefill_flops_per_sec, estimate_memory_requirement,
     estimate_memory_requirement_for_slots, estimate_prefill_hybrid, estimate_prefill_moe_offload,
-    estimate_prefill_single_device, max_safe_gpu_layers, min_cpu_moe_layers, prefill_memory_bytes_f64,
-    prefill_saturation_tau, prefill_total_flops, resolve_prefill_tau,
+    estimate_prefill_single_device, max_safe_gpu_layers, min_cpu_moe_layers,
+    prefill_memory_bytes_f64, prefill_saturation_tau, prefill_total_flops, resolve_prefill_tau,
 };
 use crate::platform::{
-    CpuBenchConfig, CpuBackend, CpuBenchmarkResult, CpuInfo, GpuAdapterInfo, GpuBenchConfig,
-    GpuBackend, GpuBenchmarkResult, GpuComputeClass, GpuMemoryArchitecture, GpuVendor,
+    CpuBackend, CpuBenchConfig, CpuBenchmarkResult, CpuInfo, GpuAdapterInfo, GpuBackend,
+    GpuBenchConfig, GpuBenchmarkResult, GpuComputeClass, GpuMemoryArchitecture, GpuVendor,
     HardwareProbe, MemoryInfo, PlatformError, SystemBenchmarkSnapshot, SystemHardwareInfo,
 };
 use std::str::FromStr;
@@ -87,6 +87,7 @@ fn profile_rtx_4090() -> SystemBenchmarkSnapshot {
             thermal_stability_ratio: None,
             threads_used: 16,
             working_set_bytes: 768 * MIB,
+            bypasses_l3_per_array: Some(true),
         },
         gpu_benches: vec![GpuBenchmarkResult {
             adapter_id: "luid:4090".to_owned(),
@@ -146,6 +147,7 @@ fn profile_rtx_4060_8gb() -> SystemBenchmarkSnapshot {
             thermal_stability_ratio: None,
             threads_used: 6,
             working_set_bytes: 384 * MIB,
+            bypasses_l3_per_array: Some(true),
         },
         gpu_benches: vec![GpuBenchmarkResult {
             adapter_id: "luid:4060".to_owned(),
@@ -205,6 +207,7 @@ fn profile_rtx_3060_12gb() -> SystemBenchmarkSnapshot {
             thermal_stability_ratio: None,
             threads_used: 6,
             working_set_bytes: 384 * MIB,
+            bypasses_l3_per_array: Some(true),
         },
         gpu_benches: vec![GpuBenchmarkResult {
             adapter_id: "luid:3060".to_owned(),
@@ -266,11 +269,12 @@ fn profile_ryzen_5300u_vega6_uma() -> SystemBenchmarkSnapshot {
         cpu_bench: CpuBenchmarkResult {
             ram_bandwidth_gb_s: 34.0, // Flex-mode DDR4-3200 STREAM Triad in lower 8 GiB
             ram_read_bandwidth_gb_s: None,
-            fp32_gflops: 340.0,       // 4C Zen 2 AVX2 FP32 FMA (live measured ~335-340 GFLOPS)
-            int8_gops: Some(590.0),   // 4C Zen 2 AVX2 vpmaddubsw Q4-dot (~87% of 678 GOPS peak)
+            fp32_gflops: 340.0, // 4C Zen 2 AVX2 FP32 FMA (live measured ~335-340 GFLOPS)
+            int8_gops: Some(590.0), // 4C Zen 2 AVX2 vpmaddubsw Q4-dot (~87% of 678 GOPS peak)
             thermal_stability_ratio: None,
             threads_used: 4,
             working_set_bytes: 96 * MIB,
+            bypasses_l3_per_array: Some(true),
         },
         gpu_benches: vec![GpuBenchmarkResult {
             adapter_id: "luid:5300u-vega6".to_owned(),
@@ -318,6 +322,7 @@ fn profile_cpu_only_ddr4(dual_channel: bool) -> SystemBenchmarkSnapshot {
             thermal_stability_ratio: None,
             threads_used: 6,
             working_set_bytes: 192 * MIB,
+            bypasses_l3_per_array: Some(true),
         },
         gpu_benches: vec![],
     }
@@ -438,12 +443,12 @@ fn quant_verified_file_level_and_pure_block_bpw() {
 fn quant_gguf_sizes_match_verified_hf_repos_within_two_percent() {
     // Verified decimal GB file sizes from docs/research_models_and_math.md §2.2
     let cases = [
-        (8.030, QuantFormat::Q4_K_M, 4.92),  // Llama-3.1-8B
-        (14.770, QuantFormat::Q4_K_M, 8.99), // Qwen2.5-14B
+        (8.030, QuantFormat::Q4_K_M, 4.92),   // Llama-3.1-8B
+        (14.770, QuantFormat::Q4_K_M, 8.99),  // Qwen2.5-14B
         (23.572, QuantFormat::Q4_K_M, 14.33), // Mistral-Small-24B
         (30.532, QuantFormat::Q4_K_M, 18.56), // Qwen3-30B-A3B MoE
         (70.554, QuantFormat::Q4_K_M, 42.52), // Llama-3.3-70B
-        (14.770, QuantFormat::Q3_K_M, 7.34), // Qwen2.5-14B Q3_K_M
+        (14.770, QuantFormat::Q3_K_M, 7.34),  // Qwen2.5-14B Q3_K_M
     ];
     for (params_b, quant, actual_decimal_gb) in cases {
         let est_decimal_gb = quant.weights_bytes(params_b) as f64 / BYTES_PER_DECIMAL_GB;
@@ -464,7 +469,10 @@ fn quant_gguf_sizes_match_verified_hf_repos_within_two_percent() {
 
 #[test]
 fn quant_parsing_kv_dtypes_and_edge_cases() {
-    assert_eq!(QuantFormat::from_str("q4_k_m").unwrap(), QuantFormat::Q4_K_M);
+    assert_eq!(
+        QuantFormat::from_str("q4_k_m").unwrap(),
+        QuantFormat::Q4_K_M
+    );
     assert_eq!(QuantFormat::from_str("FP16").unwrap(), QuantFormat::F16);
     assert!(QuantFormat::from_str("Q2_K_BOGUS").is_err());
 
@@ -491,10 +499,7 @@ fn kv_cache_standard_gqa_and_explicit_head_dim_exact() {
         num_kv_heads: 8,
         head_dim: 128,
     };
-    assert_eq!(
-        llama8b.kv_cache_bytes(4096, KvCacheDtype::F16),
-        512 * MIB
-    );
+    assert_eq!(llama8b.kv_cache_bytes(4096, KvCacheDtype::F16), 512 * MIB);
     assert_eq!(llama8b.kv_cache_bytes(0, KvCacheDtype::F16), 0);
 
     // Qwen2.5-7B: L=28, H_kv=4, hd=128 -> 224.0 MiB @ 4096
@@ -527,10 +532,7 @@ fn kv_cache_standard_gqa_and_explicit_head_dim_exact() {
         num_kv_heads: 8,
         head_dim: 128,
     };
-    assert_eq!(
-        llama70b.kv_cache_bytes(4096, KvCacheDtype::F16),
-        1280 * MIB
-    );
+    assert_eq!(llama70b.kv_cache_bytes(4096, KvCacheDtype::F16), 1280 * MIB);
 }
 
 #[test]
@@ -552,7 +554,10 @@ fn kv_cache_iswa_gemma3_and_gemma2_exact() {
         num_kv_heads: 8,
         head_dim: 256,
     };
-    assert_eq!(full_equiv.kv_cache_bytes(4096, KvCacheDtype::F16), 1536 * MIB);
+    assert_eq!(
+        full_equiv.kv_cache_bytes(4096, KvCacheDtype::F16),
+        1536 * MIB
+    );
 
     // Gemma 3 27B: L=62 (10 global + 52 local), H_kv=16, hd=128, sw=1024 -> 736.0 MiB @ 4096
     let gemma3_27b = KvCacheSpec::gemma3_iswa(62, 16, 128, 1024);
@@ -614,11 +619,22 @@ fn kv_cache_mla_deepseek_v2_lite_exact() {
         tied_embeddings: false,
         moe_routing: None,
     };
-    assert_eq!(glm47.kv_spec.kv_cache_bytes(4096, KvCacheDtype::F16), 221_773_824);
+    assert_eq!(
+        glm47.kv_spec.kv_cache_bytes(4096, KvCacheDtype::F16),
+        221_773_824
+    );
     let glm_dec_attn = decode_flops_per_token(&glm47, 1024) - 2.0 * 3.0 * 1e9;
-    assert!(approx_eq(glm_dec_attn, 2.0 * 47.0 * 1024.0 * 20.0 * 512.0, 1e-9));
+    assert!(approx_eq(
+        glm_dec_attn,
+        2.0 * 47.0 * 1024.0 * 20.0 * 512.0,
+        1e-9
+    ));
     let glm_pf_attn = prefill_total_flops(&glm47, 1024) - 2.0 * 3.0 * 1e9 * 1024.0;
-    assert!(approx_eq(glm_pf_attn, 47.0 * 1024.0 * 1024.0 * 20.0 * 512.0, 1e-9));
+    assert!(approx_eq(
+        glm_pf_attn,
+        47.0 * 1024.0 * 1024.0 * 20.0 * 512.0,
+        1e-9
+    ));
 
     let r1 = ModelSpec {
         total_params_b: 671.026,
@@ -637,11 +653,22 @@ fn kv_cache_mla_deepseek_v2_lite_exact() {
         tied_embeddings: false,
         moe_routing: None,
     };
-    assert_eq!(r1.kv_spec.kv_cache_bytes(4096, KvCacheDtype::F16), 287_834_112);
+    assert_eq!(
+        r1.kv_spec.kv_cache_bytes(4096, KvCacheDtype::F16),
+        287_834_112
+    );
     let r1_dec_attn = decode_flops_per_token(&r1, 2048) - 2.0 * 37.0 * 1e9;
-    assert!(approx_eq(r1_dec_attn, 2.0 * 61.0 * 2048.0 * 128.0 * 320.0, 1e-9));
+    assert!(approx_eq(
+        r1_dec_attn,
+        2.0 * 61.0 * 2048.0 * 128.0 * 320.0,
+        1e-9
+    ));
     let r1_pf_attn = prefill_total_flops(&r1, 512) - 2.0 * 37.0 * 1e9 * 512.0;
-    assert!(approx_eq(r1_pf_attn, 61.0 * 512.0 * 512.0 * 128.0 * 320.0, 1e-9));
+    assert!(approx_eq(
+        r1_pf_attn,
+        61.0 * 512.0 * 512.0 * 128.0 * 320.0,
+        1e-9
+    ));
 
     // Legacy MLA JSON without qk_nope_head_dim / v_head_dim deserializes cleanly and falls back.
     let legacy_mla: KvCacheSpec = serde_json::from_str(
@@ -653,9 +680,17 @@ fn kv_cache_mla_deepseek_v2_lite_exact() {
         ..r1
     };
     let legacy_dec_attn = decode_flops_per_token(&r1_legacy, 2048) - 2.0 * 37.0 * 1e9;
-    assert!(approx_eq(legacy_dec_attn, 4.0 * 61.0 * 2048.0 * 128.0 * 56.0, 1e-9));
+    assert!(approx_eq(
+        legacy_dec_attn,
+        4.0 * 61.0 * 2048.0 * 128.0 * 56.0,
+        1e-9
+    ));
     let legacy_pf_attn = prefill_total_flops(&r1_legacy, 512) - 2.0 * 37.0 * 1e9 * 512.0;
-    assert!(approx_eq(legacy_pf_attn, 2.0 * 61.0 * 512.0 * 512.0 * 128.0 * 56.0, 1e-9));
+    assert!(approx_eq(
+        legacy_pf_attn,
+        2.0 * 61.0 * 512.0 * 512.0 * 128.0 * 56.0,
+        1e-9
+    ));
 }
 
 #[test]
@@ -799,6 +834,7 @@ fn os_agnostic_platform_traits_and_vendor_inference() {
                 thermal_stability_ratio: None,
                 threads_used: cpu.preferred_bench_threads(),
                 working_set_bytes: config.min_array_bytes * 3,
+                bypasses_l3_per_array: Some(true),
             })
         }
     }
@@ -822,6 +858,15 @@ fn os_agnostic_platform_traits_and_vendor_inference() {
     assert_eq!(GpuVendor::from_pci_vendor_id(0x10DE), GpuVendor::Nvidia);
     assert_eq!(GpuVendor::from_pci_vendor_id(0x1002), GpuVendor::Amd);
     assert_eq!(GpuVendor::from_pci_vendor_id(0x8086), GpuVendor::Intel);
+    assert_eq!(GpuVendor::from_pci_vendor_id(0x5143), GpuVendor::Qualcomm);
+    assert_eq!(
+        GpuVendor::from_pci_vendor_id(0x4D4F4351),
+        GpuVendor::Qualcomm
+    );
+    assert_eq!(
+        GpuVendor::from_pci_vendor_id(0x4D4F),
+        GpuVendor::Unknown(0x4D4F)
+    );
     assert_eq!(
         GpuComputeClass::infer(
             GpuVendor::Nvidia,
@@ -829,6 +874,86 @@ fn os_agnostic_platform_traits_and_vendor_inference() {
             "NVIDIA GeForce RTX 4090"
         ),
         GpuComputeClass::NvidiaTensor
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA T400 4GB"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA T600"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA T1000 8GB"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA T4"
+        ),
+        GpuComputeClass::NvidiaTensor
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA L4"
+        ),
+        GpuComputeClass::NvidiaTensor
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA Tesla V100-SXM2-16GB"
+        ),
+        GpuComputeClass::NvidiaTensor
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA L20"
+        ),
+        GpuComputeClass::NvidiaTensor
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA TITAN X (Pascal)"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA TITAN V"
+        ),
+        GpuComputeClass::NvidiaTensor
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Nvidia,
+            GpuMemoryArchitecture::Discrete,
+            "NVIDIA GeForce 940MX"
+        ),
+        GpuComputeClass::LegacyNonMatrix
     );
     assert_eq!(
         GpuComputeClass::infer(
@@ -841,8 +966,72 @@ fn os_agnostic_platform_traits_and_vendor_inference() {
     assert_eq!(
         GpuComputeClass::infer(
             GpuVendor::Amd,
+            GpuMemoryArchitecture::Discrete,
+            "AMD Radeon AI PRO R9700"
+        ),
+        GpuComputeClass::AmdRdnaDiscrete
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
+            GpuMemoryArchitecture::Discrete,
+            "AMD Radeon RX 5600 XT"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
+            GpuMemoryArchitecture::Discrete,
+            "AMD Radeon RX 560X"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
+            GpuMemoryArchitecture::Discrete,
+            "AMD Radeon RX 580X"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
+            GpuMemoryArchitecture::Discrete,
+            "AMD Radeon VII"
+        ),
+        GpuComputeClass::LegacyNonMatrix
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
             GpuMemoryArchitecture::UnifiedUma,
             "AMD Radeon 780M Graphics"
+        ),
+        GpuComputeClass::ModernUmaIgpu
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
+            GpuMemoryArchitecture::UnifiedUma,
+            "AMD Radeon 8040S Graphics"
+        ),
+        GpuComputeClass::ModernUmaIgpu
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
+            GpuMemoryArchitecture::UnifiedUma,
+            "AMD Radeon 860M Graphics"
+        ),
+        GpuComputeClass::ModernUmaIgpu
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Amd,
+            GpuMemoryArchitecture::UnifiedUma,
+            "AMD Radeon 840M Graphics"
         ),
         GpuComputeClass::ModernUmaIgpu
     );
@@ -859,6 +1048,30 @@ fn os_agnostic_platform_traits_and_vendor_inference() {
             GpuVendor::Intel,
             GpuMemoryArchitecture::UnifiedUma,
             "Intel(R) Arc(TM) 140V GPU"
+        ),
+        GpuComputeClass::IntelXmx
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Intel,
+            GpuMemoryArchitecture::UnifiedUma,
+            "Intel(R) Arc(TM) 140T GPU"
+        ),
+        GpuComputeClass::IntelXmx
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Intel,
+            GpuMemoryArchitecture::UnifiedUma,
+            "Intel(R) Arc(TM) Graphics"
+        ),
+        GpuComputeClass::GenericIntegrated
+    );
+    assert_eq!(
+        GpuComputeClass::infer(
+            GpuVendor::Intel,
+            GpuMemoryArchitecture::Discrete,
+            "Intel(R) Arc(TM) B580 Graphics"
         ),
         GpuComputeClass::IntelXmx
     );
@@ -1006,9 +1219,16 @@ fn moe_decode_streams_only_active_weights_while_allocating_total_weights() {
     };
     let bw = 748.0 * BYTES_PER_DECIMAL_GB;
     let comp = 170e12;
-    let tps_moe = decode_tps_single_device(&moe, QuantFormat::Q4_K_M, 2048, KvCacheDtype::F16, bw, comp);
-    let tps_dense =
-        decode_tps_single_device(&dense_30b, QuantFormat::Q4_K_M, 2048, KvCacheDtype::F16, bw, comp);
+    let tps_moe =
+        decode_tps_single_device(&moe, QuantFormat::Q4_K_M, 2048, KvCacheDtype::F16, bw, comp);
+    let tps_dense = decode_tps_single_device(
+        &dense_30b,
+        QuantFormat::Q4_K_M,
+        2048,
+        KvCacheDtype::F16,
+        bw,
+        comp,
+    );
 
     // Active weights are 3.3B vs 30.532B -> MoE decodes >8x faster!
     assert!(tps_moe > tps_dense * 8.0);
@@ -1044,7 +1264,10 @@ fn wddm_spill_detection_flags_overflow_and_proves_hybrid_beats_spill() {
     ));
     assert!(eval.wddm_spill.at_risk);
     assert!(eval.wddm_spill.silent_wddm_virtualization_likely);
-    assert_eq!(eval.recommended_ngl, Some(eval.wddm_spill.recommended_max_ngl));
+    assert_eq!(
+        eval.recommended_ngl,
+        Some(eval.wddm_spill.recommended_max_ngl)
+    );
 
     let spilled_tps = eval
         .wddm_spill
@@ -1225,6 +1448,7 @@ fn cpu_prefill_zen2_non_vnni_uses_direct_int8_not_inflated_fp32() {
         thermal_stability_ratio: Some(0.86),
         threads_used: 4,
         working_set_bytes: 96 * MIB,
+        bypasses_l3_per_array: Some(true),
     };
 
     // Direct INT8 measurement MUST be strictly primary even when int8 * 0.40 < fp32 * 0.85,
@@ -1465,18 +1689,37 @@ fn edge_cases_zero_hardware_nan_inf_and_p_active_gt_p_total() {
         &cfg,
     );
     assert_eq!(zero_comp.max_params_b, 0.0);
-    assert_eq!(zero_comp.diagnosis.primary, Bottleneck::InsufficientHardware);
+    assert_eq!(
+        zero_comp.diagnosis.primary,
+        Bottleneck::InsufficientHardware
+    );
 
     // NaN / Inf inputs never panic and never produce NaN/Inf outputs
     assert_eq!(solve_positive_quadratic(f64::NAN, 1.0, 1.0), 0.0);
     assert_eq!(solve_positive_quadratic(1.0, f64::NAN, 1.0), 0.0);
     assert_eq!(solve_positive_quadratic(1.0, 1.0, f64::INFINITY), 0.0);
     assert_eq!(
-        solve_p_bw_billions(f64::NAN, f64::INFINITY, QuantFormat::Q4_K_M, 2048, KvCacheDtype::F16, 15.0),
+        solve_p_bw_billions(
+            f64::NAN,
+            f64::INFINITY,
+            QuantFormat::Q4_K_M,
+            2048,
+            KvCacheDtype::F16,
+            15.0
+        ),
         0.0
     );
     assert_eq!(
-        solve_p_comp_billions(f64::NAN, -10.0, 1.0, QuantFormat::Q4_K_M, 1024, KvCacheDtype::F16, 512, 4.0),
+        solve_p_comp_billions(
+            f64::NAN,
+            -10.0,
+            1.0,
+            QuantFormat::Q4_K_M,
+            1024,
+            KvCacheDtype::F16,
+            512,
+            4.0
+        ),
         Some(0.0)
     );
 
@@ -1492,11 +1735,19 @@ fn edge_cases_zero_hardware_nan_inf_and_p_active_gt_p_total() {
     let snap = profile_rtx_4060_8gb();
     let zero_ctx_report = evaluate_system_lpr(&snap, Some(0), zero_ctx_baseline, &cfg);
     assert!(zero_ctx_report.primary_path.interactive.p_comp_b.is_none());
-    assert!(zero_ctx_report.primary_path.interactive.max_params_b.is_finite());
+    assert!(
+        zero_ctx_report
+            .primary_path
+            .interactive
+            .max_params_b
+            .is_finite()
+    );
     assert!(zero_ctx_report.primary_path.interactive.max_params_b > 10.0);
 
     let json = zero_ctx_report.to_json().expect("serialize JSON");
-    let pretty_json = zero_ctx_report.to_json_pretty().expect("serialize pretty JSON");
+    let pretty_json = zero_ctx_report
+        .to_json_pretty()
+        .expect("serialize pretty JSON");
     assert!(pretty_json.contains("\"spec_version\": \"1.0\""));
     let decoded: LprReport = serde_json::from_str(&json).expect("deserialize JSON");
     assert_eq!(decoded, zero_ctx_report);
@@ -1679,7 +1930,10 @@ fn sanity_check_rtx_4060_8gb_and_rtx_3060_12gb() {
         max_safe_gpu_layers(
             &model_qwen25_14b(),
             &eval_3060_14b.memory_requirement,
-            snap_3060.hardware.memory_accounting(Some(0)).gpu_usable_vram_bytes
+            snap_3060
+                .hardware
+                .memory_accounting(Some(0))
+                .gpu_usable_vram_bytes
         ),
         49
     );
@@ -1822,7 +2076,11 @@ fn sanity_check_cpu_only_ddr4_single_vs_dual_channel() {
     );
     assert_eq!(eval_1ch.ux_rating, UxSpeedRating::Slow);
     assert_eq!(eval_2ch.ux_rating, UxSpeedRating::Usable);
-    assert!(approx_eq(eval_2ch.decode_tps / eval_1ch.decode_tps, 2.0, 1e-6));
+    assert!(approx_eq(
+        eval_2ch.decode_tps / eval_1ch.decode_tps,
+        2.0,
+        1e-6
+    ));
 }
 
 #[test]
@@ -1833,7 +2091,10 @@ fn reference_profiles_lpr_summary_table_deterministic() {
         ("RTX 4090 24GB", profile_rtx_4090()),
         ("RTX 4060 8GB", profile_rtx_4060_8gb()),
         ("RTX 3060 12GB", profile_rtx_3060_12gb()),
-        ("Ryzen 3 5300U (Vega 6 UMA + Zen2 CPU)", profile_ryzen_5300u_vega6_uma()),
+        (
+            "Ryzen 3 5300U (Vega 6 UMA + Zen2 CPU)",
+            profile_ryzen_5300u_vega6_uma(),
+        ),
         ("CPU-Only DDR4-3200 1ch", profile_cpu_only_ddr4(false)),
         ("CPU-Only DDR4-3200 2ch", profile_cpu_only_ddr4(true)),
     ];
@@ -1900,8 +2161,14 @@ fn uma_idle_machine_clamps_cpu_usable_ram_within_combined_ceiling() {
     idle_zero_carveout.hardware.gpus[0].local_current_usage_bytes = 0;
     let acc_zero = idle_zero_carveout.hardware.memory_accounting(Some(0));
     // combined_usable = 0.80 * 16 GiB = 12.8 GiB; cpu_usable MUST NOT be 0.85 * 16 = 13.6 GiB!
-    assert_eq!(acc_zero.combined_usable_bytes, (12.8 * BYTES_PER_GIB) as u64);
-    assert_eq!(acc_zero.cpu_usable_ram_bytes, acc_zero.combined_usable_bytes);
+    assert_eq!(
+        acc_zero.combined_usable_bytes,
+        (12.8 * BYTES_PER_GIB) as u64
+    );
+    assert_eq!(
+        acc_zero.cpu_usable_ram_bytes,
+        acc_zero.combined_usable_bytes
+    );
     assert!(acc_zero.gpu_usable_vram_bytes <= acc_zero.combined_usable_bytes);
 }
 
@@ -1936,7 +2203,8 @@ fn roofline_applies_tied_large_vocab_bpw_adjustment_for_gemma2_9b() {
         1e-9
     ));
 
-    let decode_b = decode_bytes_per_token_f64(&gemma2_9b, QuantFormat::Q4_K_M, 0, KvCacheDtype::F16);
+    let decode_b =
+        decode_bytes_per_token_f64(&gemma2_9b, QuantFormat::Q4_K_M, 0, KvCacheDtype::F16);
     assert!(approx_eq(decode_b, expected_weights_f64, 1e-9));
 
     let prefill_b =
@@ -1953,7 +2221,11 @@ fn roofline_applies_tied_large_vocab_bpw_adjustment_for_gemma2_9b() {
         BackendKind::DiscreteGpu,
         &cfg,
     );
-    assert!(approx_eq(q3_req.weights_bytes as f64, 9.242e9 * (4.04 / 8.0), 1e-9));
+    assert!(approx_eq(
+        q3_req.weights_bytes as f64,
+        9.242e9 * (4.04 / 8.0),
+        1e-9
+    ));
 }
 
 #[test]
@@ -2035,9 +2307,8 @@ fn prefill_edge_cases_nonfinite_alpha_zero_params_thermal_cap_and_zero_ubatch() 
     // 4: `prefill_ubatch_tokens == 0` consistently means unbounded single batch (`n_ubatches = 1.0`, `tau = 1.0`)
     let mem_single_batch =
         prefill_memory_bytes_f64(&model, QuantFormat::Q4_K_M, 1024, KvCacheDtype::F16, 0);
-    let expected_single_batch =
-        QuantFormat::Q4_K_M.weights_bytes_f64(model.total_params_b)
-            + model.kv_spec.kv_cache_bytes_f64(1024, KvCacheDtype::F16);
+    let expected_single_batch = QuantFormat::Q4_K_M.weights_bytes_f64(model.total_params_b)
+        + model.kv_spec.kv_cache_bytes_f64(1024, KvCacheDtype::F16);
     assert!(approx_eq(mem_single_batch, expected_single_batch, 1e-9));
 
     let ubatch0_cfg = CalibrationConfig {
@@ -2186,8 +2457,7 @@ fn iswa_long_context_attention_flops_bounded_by_sliding_window() {
     let lin_pf = 2.0 * 11.77e9 * s;
     let pf_attn_iswa = prefill_total_flops(&gemma3_12b_iswa, 32_768) - lin_pf;
     let pf_attn_full = prefill_total_flops(&gemma3_12b_full, 32_768) - lin_pf;
-    let expected_pf_attn_iswa =
-        2.0 * (8.0 * s * s + 40.0 * (2.0 * s * w - w * w)) * 16.0 * 256.0;
+    let expected_pf_attn_iswa = 2.0 * (8.0 * s * s + 40.0 * (2.0 * s * w - w * w)) * 16.0 * 256.0;
     assert!(approx_eq(pf_attn_iswa, expected_pf_attn_iswa, 1e-9));
     assert!(approx_eq(pf_attn_full / pf_attn_iswa, 4.5885, 1e-3));
 }
@@ -2195,11 +2465,15 @@ fn iswa_long_context_attention_flops_bounded_by_sliding_window() {
 #[test]
 fn calibration_config_partial_json_bom_validation_and_launch_floor() {
     // Partial override with UTF-8 BOM preserves defaults on omitted fields
-    let parsed =
-        CalibrationConfig::from_json_str("\u{feff}{\"eta_bw_cpu_simd\": 0.88, \"decode_launch_overhead_ms\": 1.0}")
-            .unwrap();
+    let parsed = CalibrationConfig::from_json_str(
+        "\u{feff}{\"eta_bw_cpu_simd\": 0.88, \"decode_launch_overhead_ms\": 1.0}",
+    )
+    .unwrap();
     assert_eq!(parsed.eta_bw_cpu_simd, 0.88);
-    assert_eq!(parsed.eta_bw_gpu_discrete, CalibrationConfig::default().eta_bw_gpu_discrete);
+    assert_eq!(
+        parsed.eta_bw_gpu_discrete,
+        CalibrationConfig::default().eta_bw_gpu_discrete
+    );
     assert_eq!(parsed.decode_launch_overhead_ms, 1.0);
 
     // Unknown field, out-of-range efficiency, negative latency, inverted overhead bounds fail loudly
@@ -2216,7 +2490,11 @@ fn calibration_config_partial_json_bom_validation_and_launch_floor() {
     );
 
     // Verify launch floor math: 100 tok/s (10 ms) + 10 ms launch = 50 tok/s (20 ms)
-    assert!(approx_eq(apply_decode_launch_overhead(100.0, 0.010), 50.0, 1e-9));
+    assert!(approx_eq(
+        apply_decode_launch_overhead(100.0, 0.010),
+        50.0,
+        1e-9
+    ));
     assert_eq!(apply_decode_launch_overhead(100.0, 0.0), 100.0);
 
     // LPR solver respects launch overhead: if target period (33.3 ms for 30 t/s) <= launch (50 ms), cap is 0
@@ -2266,9 +2544,17 @@ fn hybrid_moe_offload_models_ncmoe_and_beats_uniform_ngl_when_skeleton_fits() {
         &cfg,
     );
     let mem = snap.hardware.memory_accounting(Some(0));
-    let k = min_cpu_moe_layers(&qwen3_moe, QuantFormat::Q4_K_M, &gpu_req, mem.gpu_usable_vram_bytes)
-        .expect("non-routed skeleton of Qwen3-30B-A3B fits easily in 8 GiB VRAM");
-    assert!(k > 0 && k < 48, "expected partial -ncmoe K in 1..=47, got {k}");
+    let k = min_cpu_moe_layers(
+        &qwen3_moe,
+        QuantFormat::Q4_K_M,
+        &gpu_req,
+        mem.gpu_usable_vram_bytes,
+    )
+    .expect("non-routed skeleton of Qwen3-30B-A3B fits easily in 8 GiB VRAM");
+    assert!(
+        k > 0 && k < 48,
+        "expected partial -ncmoe K in 1..=47, got {k}"
+    );
 
     let gpu = &snap.hardware.gpus[0];
     let gb = &snap.gpu_benches[0];
@@ -2330,7 +2616,11 @@ fn hybrid_moe_offload_models_ncmoe_and_beats_uniform_ngl_when_skeleton_fits() {
     assert_eq!(eval.placement.recommended_ngl(49), Some(49));
     assert_eq!(eval.recommended_ncmoe, Some(k));
     assert_eq!(eval.recommended_ngl, Some(49));
-    assert!(approx_eq(eval.tpot_ms.unwrap(), 1_000.0 / eval.decode_tps, 1e-12));
+    assert!(approx_eq(
+        eval.tpot_ms.unwrap(),
+        1_000.0 / eval.decode_tps,
+        1e-12
+    ));
 
     let json = eval.to_json().unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -2338,7 +2628,11 @@ fn hybrid_moe_offload_models_ncmoe_and_beats_uniform_ngl_when_skeleton_fits() {
     assert!(parsed["tpot_ms"].as_f64().is_some());
     let round_trip: ModelEvaluation = serde_json::from_str(&json).unwrap();
     assert_eq!(round_trip.recommended_ncmoe, Some(k));
-    assert!(approx_eq(round_trip.tpot_ms.unwrap(), eval.tpot_ms.unwrap(), 1e-12));
+    assert!(approx_eq(
+        round_trip.tpot_ms.unwrap(),
+        eval.tpot_ms.unwrap(),
+        1e-12
+    ));
 
     let mut legacy = parsed;
     legacy.as_object_mut().unwrap().remove("recommended_ncmoe");
@@ -2386,7 +2680,11 @@ fn tpot_and_slots_scale_memory_only_and_preserve_iswa_and_single_stream_perf() {
         Some(0),
         &cfg,
     );
-    assert!(approx_eq(eval_1.tpot_ms.unwrap(), 1_000.0 / eval_1.decode_tps, 1e-12));
+    assert!(approx_eq(
+        eval_1.tpot_ms.unwrap(),
+        1_000.0 / eval_1.decode_tps,
+        1e-12
+    ));
     assert!(approx_eq(1_000.0 / 30.0, 33.333333333333336, 1e-12));
 
     // 2. InterleavedSwa (Gemma 3 12B, 48 layers 5:1, sliding_window=1024) at ctx=4096, slots=4:
@@ -2433,7 +2731,10 @@ fn tpot_and_slots_scale_memory_only_and_preserve_iswa_and_single_stream_perf() {
         swa_1.memory_requirement.kv_cache_bytes * 4,
         "ISWA KV must scale by exact 4x, never undercount local sliding-window layers"
     );
-    assert_eq!(swa_4.memory_requirement.weights_bytes, swa_1.memory_requirement.weights_bytes);
+    assert_eq!(
+        swa_4.memory_requirement.weights_bytes,
+        swa_1.memory_requirement.weights_bytes
+    );
     assert_eq!(
         swa_4.memory_requirement.runtime_overhead_bytes,
         swa_1.memory_requirement.runtime_overhead_bytes
@@ -2562,12 +2863,14 @@ fn tpot_and_slots_scale_memory_only_and_preserve_iswa_and_single_stream_perf() {
     let decoded_base: LprBaseline = serde_json::from_value(base_1_val).unwrap();
     assert_eq!(decoded_base.slots, 1);
 
-    let base_4 = LprBaseline::for_workload_with_slots(QuantFormat::Q4_K_M, 4096, KvCacheDtype::F16, 1024, 4);
+    let base_4 =
+        LprBaseline::for_workload_with_slots(QuantFormat::Q4_K_M, 4096, KvCacheDtype::F16, 1024, 4);
     let base_4_val: serde_json::Value = serde_json::to_value(base_4).unwrap();
     assert_eq!(base_4_val["slots"].as_u64(), Some(4));
 
     // 7. LprBaseline::for_workload_with_options(Q, 0, F16, 0) keeps prompt & decode_kv at 0
-    let zero_base = LprBaseline::for_workload_with_options(QuantFormat::Q4_K_M, 0, KvCacheDtype::F16, 0);
+    let zero_base =
+        LprBaseline::for_workload_with_options(QuantFormat::Q4_K_M, 0, KvCacheDtype::F16, 0);
     assert_eq!(zero_base.context_tokens, 0);
     assert_eq!(zero_base.prompt_tokens, 0);
     assert_eq!(zero_base.decode_kv_eval_tokens, 0);
@@ -2605,7 +2908,12 @@ fn evaluate_system_lpr_includes_all_benchmarked_gpus_when_multiple_present() {
         thermal_stability_ratio: Some(0.95),
     });
 
-    let rep = evaluate_system_lpr(&snap, Some(0), LprBaseline::v1_0(), &CalibrationConfig::default());
+    let rep = evaluate_system_lpr(
+        &snap,
+        Some(0),
+        LprBaseline::v1_0(),
+        &CalibrationConfig::default(),
+    );
     let all_names: Vec<&str> = std::iter::once(&rep.primary_path)
         .chain(rep.alternative_paths.iter())
         .map(|p| p.device_name.as_str())

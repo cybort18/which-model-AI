@@ -24,20 +24,37 @@ fn stream_sizing_bypasses_l3_and_respects_anti_swap_caps_and_floor() {
     assert_eq!(p_5300u.bytes_per_array, 32 * MIB);
     assert_eq!(p_5300u.total_working_set_bytes, 96 * MIB);
     assert!(p_5300u.bypasses_l3_per_array);
-    assert_eq!(p_5300u.elements_per_array % (8 * 4), 0);
+    assert_eq!(p_5300u.elements_per_array % (512 * 4), 0);
 
     // Ryzen 5 5600X (32 MiB L3, 12 GiB avail): 4 * 32 MiB = 128 MiB/array -> ~384 MiB total.
-    // Rounding UP to `elem_align = 48` preserves `bypasses_l3_per_array = true` while <= 512 MiB!
+    // Rounding UP to 4 KiB page-aligned chunk (`512 * 6` f64s) preserves `bypasses_l3_per_array`.
     let p_5600x = compute_stream_sizing(32 * MIB, 12 * GIB, 32 * MIB, 6);
     assert!(p_5600x.total_working_set_bytes <= STREAM_MAX_WORKING_SET_BYTES);
     assert!(p_5600x.bytes_per_array >= 128 * MIB);
     assert!(p_5600x.bypasses_l3_per_array);
-    assert_eq!(p_5600x.elements_per_array % (8 * 6), 0);
+    assert_eq!(p_5600x.elements_per_array % (512 * 6), 0);
 
-    // Huge L3 (96 MiB X3D, 32 GiB avail): strictly capped at <= 512 MiB total working set
+    // Single-CCD 3D V-Cache (96 MiB X3D, 32 GiB avail): bypasses 4 * L3 = 384 MiB/array (~1152 MiB total).
     let p_x3d = compute_stream_sizing(96 * MIB, 32 * GIB, 32 * MIB, 8);
     assert!(p_x3d.total_working_set_bytes <= STREAM_MAX_WORKING_SET_BYTES);
-    assert!(p_x3d.total_working_set_bytes >= 510 * MIB);
+    assert!(p_x3d.bytes_per_array >= 384 * MIB);
+    assert!(p_x3d.bypasses_l3_per_array);
+
+    // Dual-CCD 3D V-Cache (128 MiB X3D, 32 GiB avail): bypasses 4 * L3 = 512 MiB/array (~1536 MiB total).
+    let p_dual_x3d = compute_stream_sizing(128 * MIB, 32 * GIB, 32 * MIB, 16);
+    assert!(p_dual_x3d.total_working_set_bytes <= STREAM_MAX_WORKING_SET_BYTES);
+    assert!(p_dual_x3d.bytes_per_array >= 512 * MIB);
+    assert!(p_dual_x3d.bypasses_l3_per_array);
+
+    // 96 MiB X3D with low 2 GiB free RAM: capped at <= 512 MiB (25% avail_phys), flags false honestly!
+    let p_x3d_low = compute_stream_sizing(96 * MIB, 2 * GIB, 32 * MIB, 8);
+    assert!(p_x3d_low.total_working_set_bytes <= 512 * MIB);
+    assert!(!p_x3d_low.bypasses_l3_per_array);
+
+    // Extreme server L3 (768 MiB EPYC, 64 GiB avail): capped at <= 2048 MiB, flags false honestly!
+    let p_epyc = compute_stream_sizing(768 * MIB, 64 * GIB, 32 * MIB, 64);
+    assert!(p_epyc.total_working_set_bytes <= STREAM_MAX_WORKING_SET_BYTES);
+    assert!(!p_epyc.bypasses_l3_per_array);
 
     // Low available RAM (400 MiB avail, 32 MiB L3): strictly capped at <= 25% of avail_phys (100 MiB)
     let p_low_ram = compute_stream_sizing(32 * MIB, 400 * MIB, 32 * MIB, 4);
@@ -49,6 +66,15 @@ fn stream_sizing_bypasses_l3_and_respects_anti_swap_caps_and_floor() {
     assert!(p_zero.elements_per_array > 0);
     assert!(p_zero.total_working_set_bytes <= STREAM_MIN_WORKING_SET_BYTES);
     assert!(p_zero.total_working_set_bytes >= 15 * MIB);
+
+    // High synthetic thread counts (512 and 100_000) never drop well below 16 MiB or exceed cap
+    let p_512 = compute_stream_sizing(4 * MIB, 0, 32 * MIB, 512);
+    assert!(p_512.total_working_set_bytes <= STREAM_MIN_WORKING_SET_BYTES);
+    assert!(p_512.total_working_set_bytes >= 15 * MIB);
+
+    let p_huge_t = compute_stream_sizing(4 * MIB, 0, 32 * MIB, 100_000);
+    assert!(p_huge_t.elements_per_array > 0);
+    assert!(p_huge_t.total_working_set_bytes <= STREAM_MIN_WORKING_SET_BYTES);
 }
 
 #[test]
@@ -73,10 +99,16 @@ fn stream_simd_kernels_match_scalar_reference() {
 
             // Sentinel guards before and after the slice must be untouched (zero OOB writes).
             for &val in &a_simd_buf[..offset] {
-                assert_eq!(val, sentinel, "leading sentinel clobbered (len={len}, off={offset})");
+                assert_eq!(
+                    val, sentinel,
+                    "leading sentinel clobbered (len={len}, off={offset})"
+                );
             }
             for &val in &a_simd_buf[(offset + len)..total] {
-                assert_eq!(val, sentinel, "trailing sentinel clobbered (len={len}, off={offset})");
+                assert_eq!(
+                    val, sentinel,
+                    "trailing sentinel clobbered (len={len}, off={offset})"
+                );
             }
 
             let a_simd = &a_simd_buf[offset..offset + len];
@@ -116,7 +148,11 @@ fn aggregate_pass_wall_secs_eliminates_barrier_wake_skew() {
     ];
     let dts = aggregate_pass_wall_secs(&spans);
     assert_eq!(dts.len(), 1);
-    assert!((dts[0] - 0.0036).abs() < 1e-9, "expected 3.6 ms wall span, got {}", dts[0]);
+    assert!(
+        (dts[0] - 0.0036).abs() < 1e-9,
+        "expected 3.6 ms wall span, got {}",
+        dts[0]
+    );
 }
 
 #[test]
@@ -150,7 +186,7 @@ fn thermal_tau_clamping_covers_all_bounds() {
     assert_eq!(compute_thermal_tau(200.0, 200.0), TAU_MAX);
     assert_eq!(compute_thermal_tau(200.0, 240.0), TAU_MAX); // noise > 1.0 clamped
     assert_eq!(compute_thermal_tau(200.0, 150.0), 0.75);
-    assert_eq!(compute_thermal_tau(200.0, 10.0), TAU_MIN);  // < 0.25 clamped
+    assert_eq!(compute_thermal_tau(200.0, 10.0), TAU_MIN); // < 0.25 clamped
     assert_eq!(compute_thermal_tau(0.0, 100.0), TAU_MIN);
     assert_eq!(compute_thermal_tau(f64::NAN, 100.0), TAU_MIN);
     assert_eq!(compute_thermal_tau(200.0, f64::INFINITY), TAU_MIN);
@@ -360,24 +396,25 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
     use crate::platform::windows::dxgi::format_luid_id;
     use crate::platform::{GpuAdapterInfo, GpuComputeClass, GpuMemoryArchitecture, GpuVendor};
 
-    let make_target = |luid: Option<(i32, u32)>, vendor: u32, dev: u32, name: &str| GpuAdapterInfo {
-        id: luid
-            .map(format_luid_id)
-            .unwrap_or_else(|| "fallback:gpu".to_owned()),
-        adapter_luid: luid,
-        name: name.to_owned(),
-        vendor: GpuVendor::from_pci_vendor_id(vendor),
-        vendor_id: vendor,
-        device_id: dev,
-        memory_arch: GpuMemoryArchitecture::Discrete,
-        compute_class: GpuComputeClass::NvidiaTensor,
-        dedicated_vram_bytes: 8 * GIB,
-        shared_system_memory_bytes: 8 * GIB,
-        local_budget_bytes: 7 * GIB,
-        local_current_usage_bytes: 0,
-        non_local_budget_bytes: 8 * GIB,
-        is_high_performance_preferred: true,
-    };
+    let make_target =
+        |luid: Option<(i32, u32)>, vendor: u32, dev: u32, name: &str| GpuAdapterInfo {
+            id: luid
+                .map(format_luid_id)
+                .unwrap_or_else(|| "fallback:gpu".to_owned()),
+            adapter_luid: luid,
+            name: name.to_owned(),
+            vendor: GpuVendor::from_pci_vendor_id(vendor),
+            vendor_id: vendor,
+            device_id: dev,
+            memory_arch: GpuMemoryArchitecture::Discrete,
+            compute_class: GpuComputeClass::NvidiaTensor,
+            dedicated_vram_bytes: 8 * GIB,
+            shared_system_memory_bytes: 8 * GIB,
+            local_budget_bytes: 7 * GIB,
+            local_current_usage_bytes: 0,
+            non_local_budget_bytes: 8 * GIB,
+            is_high_performance_preferred: true,
+        };
 
     // Hybrid laptop + multi-GPU + WARP where `wgpu` order differs from DXGI HIGH_PERFORMANCE order
     let candidates = vec![
@@ -413,11 +450,17 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
 
     // Exact LUID distinguishes the second identical RTX 4090 cleanly
     let second_4090 = make_target(Some((0, 0x2002)), 0x10DE, 0x2684, "NVIDIA GeForce RTX 4090");
-    assert_eq!(select_matching_adapter_index(&second_4090, &candidates), Some(2));
+    assert_eq!(
+        select_matching_adapter_index(&second_4090, &candidates),
+        Some(2)
+    );
 
     // A missing third identical RTX 4090 LUID MUST return None rather than cross-matching (0, 0x2001)
     let missing_4090 = make_target(Some((0, 0x2003)), 0x10DE, 0x2684, "NVIDIA GeForce RTX 4090");
-    assert_eq!(select_matching_adapter_index(&missing_4090, &candidates), None);
+    assert_eq!(
+        select_matching_adapter_index(&missing_4090, &candidates),
+        None
+    );
 
     // Software/WARP candidate is strictly rejected even if target LUID matches it
     let warp_target = make_target(
@@ -426,11 +469,17 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
         0x008C,
         "Microsoft Basic Render Driver",
     );
-    assert_eq!(select_matching_adapter_index(&warp_target, &candidates), None);
+    assert_eq!(
+        select_matching_adapter_index(&warp_target, &candidates),
+        None
+    );
 
     // Fallback matching when LUID is absent matches by (vendor, device, name)
     let no_luid_igpu = make_target(None, 0x8086, 0x46A6, "Intel(R) Iris(R) Xe Graphics");
-    assert_eq!(select_matching_adapter_index(&no_luid_igpu, &candidates), Some(0));
+    assert_eq!(
+        select_matching_adapter_index(&no_luid_igpu, &candidates),
+        Some(0)
+    );
 
     // PCIe transfer cap ordering: cap < 4 MiB never exceeds cap, and cap < 1 MiB returns Err
     use crate::bench::gpu_wgpu::compute_pcie_transfer_bytes;
@@ -509,7 +558,11 @@ fn win32_dxgi_probe_and_cpu_only_graceful_fallback_invariants() {
         non_local_budget_bytes: 0,
         is_high_performance_preferred: false,
     };
-    let res = benchmark_gpu_dx12(&bogus_gpu, &GpuBenchConfig::for_mode(BenchMode::Quick), None);
+    let res = benchmark_gpu_dx12(
+        &bogus_gpu,
+        &GpuBenchConfig::for_mode(BenchMode::Quick),
+        None,
+    );
     assert!(res.is_err());
 
     // Engine evaluates CPU-only cleanly when `gpu_benches` is empty after fallback
@@ -523,10 +576,16 @@ fn win32_dxgi_probe_and_cpu_only_graceful_fallback_invariants() {
             thermal_stability_ratio: Some(0.90),
             threads_used: 4,
             working_set_bytes: 96 * MIB,
+            bypasses_l3_per_array: Some(true),
         },
         gpu_benches: Vec::new(),
     };
-    let report = evaluate_system_lpr(&snap, None, LprBaseline::v1_0(), &CalibrationConfig::default());
+    let report = evaluate_system_lpr(
+        &snap,
+        None,
+        LprBaseline::v1_0(),
+        &CalibrationConfig::default(),
+    );
     assert_eq!(report.primary_path.backend, BackendKind::CpuOnly);
     assert!(report.primary_path.interactive.max_params_b > 0.0);
 }

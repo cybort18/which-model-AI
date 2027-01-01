@@ -10,10 +10,9 @@ use std::mem::{align_of, offset_of, size_of, size_of_val};
 use std::ptr::addr_of;
 use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows::Win32::System::SystemInformation::{
-    CACHE_RELATIONSHIP, CacheData, CacheUnified, GROUP_AFFINITY,
-    GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, LOGICAL_PROCESSOR_RELATIONSHIP,
-    MEMORYSTATUSEX, PROCESSOR_RELATIONSHIP, RelationCache, RelationProcessorCore,
-    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    CACHE_RELATIONSHIP, CacheData, CacheUnified, GROUP_AFFINITY, GetLogicalProcessorInformationEx,
+    GlobalMemoryStatusEx, LOGICAL_PROCESSOR_RELATIONSHIP, MEMORYSTATUSEX, PROCESSOR_RELATIONSHIP,
+    RelationCache, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
 };
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadGroupAffinity};
 
@@ -39,7 +38,11 @@ const INFO_EX_HEADER_SIZE: usize = {
     let rel_end = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Relationship)
         + size_of::<LOGICAL_PROCESSOR_RELATIONSHIP>();
     let size_end = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Size) + size_of::<u32>();
-    if rel_end > size_end { rel_end } else { size_end }
+    if rel_end > size_end {
+        rel_end
+    } else {
+        size_end
+    }
 };
 
 /// Single physical core's primary logical processor `(processor_group, single_bit_mask)`
@@ -51,10 +54,10 @@ pub struct CoreAffinity {
 }
 
 /// Best-effort pinning of the current worker thread to a specific physical core's primary
-/// hardware thread via `SetThreadGroupAffinity`.
-pub fn pin_current_thread(affinity: CoreAffinity) {
+/// hardware thread via `SetThreadGroupAffinity`. Returns `true` if Windows applied the mask.
+pub fn pin_current_thread(affinity: CoreAffinity) -> bool {
     if affinity.mask == 0 {
-        return;
+        return false;
     }
     let group_affinity = GROUP_AFFINITY {
         Mask: affinity.mask,
@@ -62,11 +65,9 @@ pub fn pin_current_thread(affinity: CoreAffinity) {
         Reserved: [0; 3],
     };
     // SAFETY: `GetCurrentThread()` returns a valid pseudo-handle and `group_affinity` lives
-    // for the duration of the FFI call. Ignoring errors keeps benchmarking resilient under
-    // restricted OS/job-object affinity policies.
-    unsafe {
-        let _ = SetThreadGroupAffinity(GetCurrentThread(), &group_affinity, None);
-    }
+    // for the duration of the FFI call. Returns `false` instead of failing if restricted by OS
+    // or job-object affinity policies.
+    unsafe { SetThreadGroupAffinity(GetCurrentThread(), &group_affinity, None).as_bool() }
 }
 
 /// Queries OS-visible physical RAM (`ullTotalPhys`, `ullAvailPhys`) via `GlobalMemoryStatusEx`.
@@ -183,7 +184,10 @@ fn query_processor_info_raw(
         let fill_res = unsafe {
             GetLogicalProcessorInformationEx(
                 relationship,
-                Some(buf.as_mut_ptr().cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()),
+                Some(
+                    buf.as_mut_ptr()
+                        .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(),
+                ),
                 &mut returned_bytes,
             )
         };
@@ -235,8 +239,7 @@ fn parse_processor_cores(
         // - `byte_len - offset >= INFO_EX_HEADER_SIZE` ensures `Relationship` and `Size` lie within
         //   `buf`. We project fields strictly via raw pointers (`addr_of!`) and NEVER construct an
         //   `&SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` over a shorter variable-length record.
-        let rec_ptr =
-            unsafe { base.add(offset) }.cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
+        let rec_ptr = unsafe { base.add(offset) }.cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
         let relationship = unsafe { addr_of!((*rec_ptr).Relationship).read() };
         let record_size = unsafe { addr_of!((*rec_ptr).Size).read() } as usize;
         if record_size < INFO_EX_HEADER_SIZE || record_size > byte_len - offset {
@@ -253,8 +256,7 @@ fn parse_processor_cores(
             let max_groups_in_record =
                 (record_size - PROC_HEADER_MIN) / size_of::<GROUP_AFFINITY>();
             let safe_group_count = group_count.min(max_groups_in_record);
-            let groups_ptr =
-                unsafe { addr_of!((*proc_ptr).GroupMask) }.cast::<GROUP_AFFINITY>();
+            let groups_ptr = unsafe { addr_of!((*proc_ptr).GroupMask) }.cast::<GROUP_AFFINITY>();
 
             let mut logical_count = 0u32;
             let mut primary_affinity = None;
@@ -318,10 +320,7 @@ fn parse_processor_cores(
         (p_count, e_count, p_affs)
     } else {
         // Homogeneous CPU (e.g., AMD Ryzen 3 5300U): all physical cores are P-cores.
-        let p_affs: Vec<CoreAffinity> = records
-            .iter()
-            .filter_map(|r| r.primary_affinity)
-            .collect();
+        let p_affs: Vec<CoreAffinity> = records.iter().filter_map(|r| r.primary_affinity).collect();
         (physical_cores, 0, p_affs)
     };
 
@@ -340,7 +339,7 @@ fn parse_l3_cache_bytes(buf: &[u64], byte_len: usize) -> Result<u64, PlatformErr
     const CACHE_RECORD_MIN: usize = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Anonymous)
         + size_of::<CACHE_RELATIONSHIP>();
     let mut offset = 0usize;
-    let mut seen_slices: HashSet<(u16, usize)> = HashSet::new();
+    let mut seen_slices: HashSet<Vec<(u16, usize)>> = HashSet::new();
     let mut total_l3_bytes = 0u64;
 
     while byte_len.saturating_sub(offset) >= INFO_EX_HEADER_SIZE {
@@ -351,8 +350,7 @@ fn parse_l3_cache_bytes(buf: &[u64], byte_len: usize) -> Result<u64, PlatformErr
         // - `buf` is aligned to `align_of::<u64>() >= INFO_EX_ALIGN` and `offset % INFO_EX_ALIGN == 0`.
         // - `byte_len - offset >= INFO_EX_HEADER_SIZE` ensures `Relationship` and `Size` lie within
         //   `buf`. We never construct `&SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX`.
-        let rec_ptr =
-            unsafe { base.add(offset) }.cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
+        let rec_ptr = unsafe { base.add(offset) }.cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
         let relationship = unsafe { addr_of!((*rec_ptr).Relationship).read() };
         let record_size = unsafe { addr_of!((*rec_ptr).Size).read() } as usize;
         if record_size < INFO_EX_HEADER_SIZE || record_size > byte_len - offset {
@@ -368,9 +366,29 @@ fn parse_l3_cache_bytes(buf: &[u64], byte_len: usize) -> Result<u64, PlatformErr
             let cache_type = unsafe { addr_of!((*cache_ptr).Type).read() };
             let cache_size = unsafe { addr_of!((*cache_ptr).CacheSize).read() };
             if level == 3 && (cache_type == CacheUnified || cache_type == CacheData) {
-                // Deduplicate physical L3 slices by `(Group, Mask)` while summing distinct CCD/CCX slices.
-                let group_mask = unsafe { addr_of!((*cache_ptr).Anonymous.GroupMask).read() };
-                if seen_slices.insert((group_mask.Group, group_mask.Mask)) {
+                // GroupCount == 0 indicates the single legacy `GroupMask` union member;
+                // GroupCount >= 1 means `GroupMasks[0..GroupCount]` follows inline in the record.
+                let raw_group_count = unsafe { addr_of!((*cache_ptr).GroupCount).read() } as usize;
+                let max_groups_in_record =
+                    1 + (record_size - CACHE_RECORD_MIN) / size_of::<GROUP_AFFINITY>();
+                let safe_group_count = raw_group_count.max(1).min(max_groups_in_record);
+                let groups_ptr =
+                    unsafe { addr_of!((*cache_ptr).Anonymous.GroupMask) }.cast::<GROUP_AFFINITY>();
+                let mut slice_key = Vec::with_capacity(safe_group_count);
+                for idx in 0..safe_group_count {
+                    // SAFETY: `idx < safe_group_count <= max_groups_in_record` keeps every
+                    // `GROUP_AFFINITY` read strictly within `[offset, offset + record_size)` and aligned.
+                    let g = unsafe { groups_ptr.add(idx).read() };
+                    if g.Mask != 0 {
+                        slice_key.push((g.Group, g.Mask));
+                    }
+                }
+                slice_key.sort_unstable();
+                slice_key.dedup();
+                // Deduplicate physical L3 slices by canonical sorted group-mask list so a single
+                // >64-thread L3 spanning multiple processor groups is counted once, while distinct
+                // CCD/CCX slices are summed.
+                if !slice_key.is_empty() && seen_slices.insert(slice_key) {
                     total_l3_bytes = total_l3_bytes.saturating_add(cache_size as u64);
                 }
             }
@@ -421,10 +439,10 @@ fn detect_runtime_simd() -> RuntimeSimd {
 
 /// Reads the 48-byte processor brand string directly from x86 `__cpuid(0x80000002..=0x80000004)`.
 pub fn probe_cpu_brand_string() -> String {
-    #[cfg(target_arch = "x86_64")]
-    use std::arch::x86_64::__cpuid;
     #[cfg(target_arch = "x86")]
     use std::arch::x86::__cpuid;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::__cpuid;
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
@@ -444,10 +462,7 @@ pub fn probe_cpu_brand_string() -> String {
             }
             let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
             let raw = String::from_utf8_lossy(&bytes[..end]);
-            let cleaned: String = raw
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
+            let cleaned: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
             if !cleaned.is_empty() {
                 return cleaned;
             }
@@ -540,8 +555,14 @@ mod tests {
         assert_eq!(
             affs,
             vec![
-                CoreAffinity { group: 0, mask: 0b0001 },
-                CoreAffinity { group: 0, mask: 0b0100 },
+                CoreAffinity {
+                    group: 0,
+                    mask: 0b0001
+                },
+                CoreAffinity {
+                    group: 0,
+                    mask: 0b0100
+                },
             ]
         );
     }
@@ -556,11 +577,68 @@ mod tests {
         // Two duplicate CCD0 L3 slices + one distinct CCD1 L3 slice + one L2 cache (ignored)
         let mut buf = Vec::new();
         buf.extend_from_slice(&make_cache_record(2, CacheUnified, 512 * 1024, 0, 0x03));
-        buf.extend_from_slice(&make_cache_record(3, CacheUnified, 32 * 1024 * 1024, 0, 0x00FF));
-        buf.extend_from_slice(&make_cache_record(3, CacheData, 32 * 1024 * 1024, 0, 0x00FF)); // dup mask
-        buf.extend_from_slice(&make_cache_record(3, CacheUnified, 32 * 1024 * 1024, 0, 0xFF00)); // CCD1
+        buf.extend_from_slice(&make_cache_record(
+            3,
+            CacheUnified,
+            32 * 1024 * 1024,
+            0,
+            0x00FF,
+        ));
+        buf.extend_from_slice(&make_cache_record(
+            3,
+            CacheData,
+            32 * 1024 * 1024,
+            0,
+            0x00FF,
+        )); // dup mask
+        buf.extend_from_slice(&make_cache_record(
+            3,
+            CacheUnified,
+            32 * 1024 * 1024,
+            0,
+            0xFF00,
+        )); // CCD1
         let total = parse_l3_cache_bytes(&buf, size_of_val(buf.as_slice())).expect("multi-CCD L3");
         assert_eq!(total, 64 * 1024 * 1024);
+
+        // Single L3 slice spanning 2 processor groups (GroupCount = 2 -> 56 + 16 = 72 B record):
+        // must be counted ONCE, and a reordered duplicate must also deduplicate cleanly.
+        let rec_size_2g = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Anonymous)
+            + size_of::<CACHE_RELATIONSHIP>()
+            + size_of::<GROUP_AFFINITY>();
+        assert_eq!(rec_size_2g, 72);
+        let mut multi_g = [0u64; 18]; // two 72-byte records
+        for (rec_idx, (g0, g1)) in [(0u16, 1u16), (1u16, 0u16)].into_iter().enumerate() {
+            unsafe {
+                let rec_ptr = multi_g
+                    .as_mut_ptr()
+                    .cast::<u8>()
+                    .add(rec_idx * rec_size_2g)
+                    .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
+                addr_of_mut!((*rec_ptr).Relationship).write(RelationCache);
+                addr_of_mut!((*rec_ptr).Size).write(rec_size_2g as u32);
+                let cache_ptr = addr_of_mut!((*rec_ptr).Anonymous.Cache);
+                addr_of_mut!((*cache_ptr).Level).write(3);
+                addr_of_mut!((*cache_ptr).Type).write(CacheUnified);
+                addr_of_mut!((*cache_ptr).CacheSize).write(128 * 1024 * 1024);
+                addr_of_mut!((*cache_ptr).GroupCount).write(2);
+                let gm_ptr =
+                    addr_of_mut!((*cache_ptr).Anonymous.GroupMask).cast::<GROUP_AFFINITY>();
+                gm_ptr.add(0).write(GROUP_AFFINITY {
+                    Mask: 0xFFFF,
+                    Group: g0,
+                    Reserved: [0; 3],
+                });
+                gm_ptr.add(1).write(GROUP_AFFINITY {
+                    Mask: 0xFFFF,
+                    Group: g1,
+                    Reserved: [0; 3],
+                });
+            }
+        }
+        let multi_g_total =
+            parse_l3_cache_bytes(&multi_g, size_of_val(&multi_g)).expect("multi-group single L3");
+        assert_eq!(multi_g_total, 128 * 1024 * 1024);
     }
 
     #[test]
@@ -598,7 +676,13 @@ mod tests {
         let (phys, p, e, logical, affs) =
             parse_processor_cores(&bad_groups, 48).expect("clamped group count");
         assert_eq!((phys, p, e, logical), (1, 1, 0, 2));
-        assert_eq!(affs, vec![CoreAffinity { group: 0, mask: 0b0100 }]);
+        assert_eq!(
+            affs,
+            vec![CoreAffinity {
+                group: 0,
+                mask: 0b0100
+            }]
+        );
 
         // Unaligned record step (Size = 12): first record skipped, next offset=12 fails alignment check
         let mut unaligned = [0u64; 12];

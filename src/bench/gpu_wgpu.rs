@@ -4,7 +4,8 @@
 //! - Cache-busting `vec4<f32>` STREAM Triad VRAM/UMA bandwidth benchmark (`16 MiB`–`256 MiB`,
 //!   targeting `>= 192 MiB` on dGPUs to bypass 64–72 MiB L2/Infinity Cache while clamping safely
 //!   within WDDM `LOCAL.Budget`, hardware storage limits, and UMA free host RAM).
-//! - Register-tiled FP32 FMA (+ packed Q4 `u32` dequantize) compute benchmark with adaptive
+//! - Register-tiled FP32 `mad` compute benchmark (seeded from packed Q4 `u32` nibbles outside
+//!   the timed loop to defeat constant-folding) with adaptive
 //!   pilot calibration keeping every `queue.submit()` chunk `< 50 ms` (well below Windows WDDM's
 //!   2-second `TdrDelay`), plus warmup (`P8 -> P0`) and burst-vs-sustained thermal `tau`.
 //! - PCIe H2D / D2H staging-buffer transfer probe on `Discrete` GPUs (skipped cleanly on `UnifiedUma`).
@@ -334,7 +335,8 @@ fn benchmark_gpu_dx12_inner(
         ));
     }
 
-    let candidates: Vec<AdapterMatchCandidate> = adapters.iter().map(inspect_wgpu_adapter).collect();
+    let candidates: Vec<AdapterMatchCandidate> =
+        adapters.iter().map(inspect_wgpu_adapter).collect();
     let matched_idx = select_matching_adapter_index(target, &candidates).ok_or_else(|| {
         PlatformError::UnsupportedHardware(format!(
             "No hardware wgpu DX12 adapter matched '{}' ({})",
@@ -466,12 +468,16 @@ fn readback_bytes(
         .map_err(|e| PlatformError::BenchmarkFailed(format!("readback poll failed: {e}")))?;
 
     rx.recv_timeout(GPU_POLL_TIMEOUT)
-        .map_err(|e| PlatformError::BenchmarkFailed(format!("readback channel timeout/error: {e}")))?
+        .map_err(|e| {
+            PlatformError::BenchmarkFailed(format!("readback channel timeout/error: {e}"))
+        })?
         .map_err(|e| PlatformError::BenchmarkFailed(format!("readback map_async error: {e}")))?;
 
     let data = slice
         .get_mapped_range()
-        .map_err(|e| PlatformError::BenchmarkFailed(format!("readback get_mapped_range error: {e}")))?
+        .map_err(|e| {
+            PlatformError::BenchmarkFailed(format!("readback get_mapped_range error: {e}"))
+        })?
         .to_vec();
     staging.unmap();
     Ok(data)
@@ -484,7 +490,9 @@ fn run_bandwidth_bench(
     config: &GpuBenchConfig,
 ) -> Result<f64, PlatformError> {
     let num_vec4 = u32::try_from(buf_bytes / 16).map_err(|_| {
-        PlatformError::BenchmarkFailed("GPU bandwidth buffer exceeds u32 vec4 index range".to_owned())
+        PlatformError::BenchmarkFailed(
+            "GPU bandwidth buffer exceeds u32 vec4 index range".to_owned(),
+        )
     })?;
     // Grid-stride dispatch with 4 vec4 elements per thread -> strictly <= 65,535 workgroups even at 256 MiB!
     let workgroups = num_vec4
@@ -920,8 +928,9 @@ fn run_compute_bench(
         let dt = run_chunk(chunk_iters)?;
         if dt > 0.0 && dt.is_finite() {
             zero_dt_retries = 0;
-            let flops =
-                (COMPUTE_THREADS as f64) * (chunk_iters as f64) * (COMPUTE_FLOPS_PER_THREAD_ITER as f64);
+            let flops = (COMPUTE_THREADS as f64)
+                * (chunk_iters as f64)
+                * (COMPUTE_FLOPS_PER_THREAD_ITER as f64);
             samples_gflops.push(flops / (dt * DECIMAL_GIGA));
         } else {
             zero_dt_retries += 1;
@@ -1056,7 +1065,9 @@ fn run_pcie_transfer_bench(
         })
         .map_err(|e| PlatformError::BenchmarkFailed(format!("PCIe verify poll failed: {e}")))?;
     rx.recv_timeout(GPU_POLL_TIMEOUT)
-        .map_err(|e| PlatformError::BenchmarkFailed(format!("PCIe verify channel timeout/error: {e}")))?
+        .map_err(|e| {
+            PlatformError::BenchmarkFailed(format!("PCIe verify channel timeout/error: {e}"))
+        })?
         .map_err(|e| PlatformError::BenchmarkFailed(format!("PCIe verify map error: {e}")))?;
     {
         let view = slice.get_mapped_range().map_err(|e| {

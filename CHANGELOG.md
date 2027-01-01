@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Fixed Qualcomm DXGI vendor ID mapping (`0x4D4F4351` alongside Vulkan `0x5143`, replacing truncated `0x4D4F`) in `GpuVendor::from_pci_vendor_id`.
+- Fixed GPU compute-class inference (`GpuComputeClass::infer`) using ASCII token-boundary matching (`contains_token`): routed non-matrix Turing `T400`/`T600`/`T1000`, `Tesla P/M/K`, non-RTX `Titan X`, Maxwell `920MX`/`930MX`/`940MX`, Polaris `RX 550`–`590` / `RX 550X`–`590X`, `Radeon VII`, and RDNA 1 `RX 5300`/`5500`/`5600`/`5700` to `LegacyNonMatrix`; added `V100`/`GV100`/`A16`/`A2`/`A800`/`H800`/`H20`/`L2`/`L20` to `NvidiaTensor` and `R9700` to `AmdRdnaDiscrete`; added RDNA 3.5 `8040S`/`860M`/`840M` to `ModernUmaIgpu`; and routed Meteor Lake Xe-LPG `Intel(R) Arc(TM) Graphics` (no XMX) to `GenericIntegrated` instead of `IntelXmx`.
+- Updated `parse_l3_cache_bytes` in `src/platform/windows/cpu_ram.rs` to inspect `GroupCount` and `GroupMasks[0..safe_group_count]` with canonical sorted deduplication (preventing double-counting single L3 domains spanning >64 threads), and returned `bool` from `pin_current_thread`.
+- Propagated `PlatformError` from `calibrate_iters` in `src/bench/cpu_compute.rs` when a worker thread fails to complete instead of dropping panicked handles silently.
+
+### Added
+- Exposed backward-compatible `bypasses_l3_per_array: Option<bool>` on `CpuBenchmarkResult` (`--json`, omitted when `None`) with a terminal warning when CPU STREAM array sizing falls below McCalpin's `4 * L3` per-array target.
+- Disclosed canonical GQA KV curve dispersion (`40.5 * sqrt(P_B)` KiB/tok FP16; `log-log R^2 = 0.54`, `MAPE = 42.8%`, `0.32x–3.62x` spread across 48 dense `standard_gqa` models, excluding SWA/MLA) on long-context reports (`>= 16384` ctx) and in `--explain`, plus the DX12 FXC SM 5.1 FP32 FMA (`mad`) GPU prefill proxy caveat (`+/-15-25%`).
+- Added `rust-version = "1.90"` to `Cargo.toml` (matching `ordered-float 5.5.1` from `cargo metadata --filter-platform x86_64-pc-windows-msvc --locked`).
+- Added `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, and an end-to-end release build + `--quick --json` smoke test to `.github/workflows/ci.yml`.
+
+### Changed
+- Raised `STREAM_MAX_WORKING_SET_BYTES` from `512 MiB` to `2048 MiB` total (still strictly capped at `<= 25%` of `avail_phys`, leaving small-L3 hosts unchanged) with 4 KiB OS page-aligned per-thread chunking and safe alignment fallback preserving the `16 MiB` floor and hard cap.
+- Synced stale `18`-model KV fit, `M_overhead`, `eta_bw_gpu_integrated_legacy`, GPU prefill shader wording, and release profile documentation across `src/engine/roofline.rs`, `src/bench/gpu_wgpu.rs`, `METHODOLOGY.md`, `docs/research_models_and_math.md`, and `docs/research_windows_hw.md` (including measured `opt-level = "z"` vs. `opt-level = 3` A/B results).
+- Moved inline unit tests out of `src/output/mod.rs` into `src/output/tests.rs` (matching `src/bench/tests.rs` and `src/engine/tests.rs`) and formatted the Rust codebase with `cargo fmt --all`.
+
 ## [0.2.3] - 2026-12-30
 
 ### Changed

@@ -398,7 +398,11 @@ mod tests {
 
     #[test]
     fn luid_formatting_and_parsing_round_trips_signed_and_unsigned_parts() {
-        for luid in [(0i32, 0x0001_2345u32), (-1i32, 0xFFFF_FFFFu32), (0x1234_5678, 0x9ABC_DEF0)] {
+        for luid in [
+            (0i32, 0x0001_2345u32),
+            (-1i32, 0xFFFF_FFFFu32),
+            (0x1234_5678, 0x9ABC_DEF0),
+        ] {
             let s = format_luid_id(luid);
             assert_eq!(parse_luid_id(&s), Some(luid));
         }

@@ -2,8 +2,8 @@
 //!
 //! - Exact STREAM Triad (`a[i] = b[i] + q * c[i]`): `3 * sizeof(f64) = 24` bytes/element.
 //! - Cache-bypass working set sizing (`>= max(4 * L3, 32 MiB)` per array), strictly capped at
-//!   `<= min(25% of avail_phys, 512 MiB)` total working set (`>= 16 MiB` floor) to guarantee
-//!   zero Windows pagefile thrashing even when only 3–4 GiB RAM is free.
+//!   `<= min(25% of avail_phys, 2048 MiB)` total working set (`>= 16 MiB` floor) so large-L3
+//!   X3D CPUs bypass L3 when RAM permits without triggering Windows pagefile thrashing.
 //! - Multi-threaded over physical P-cores via `std::thread::scope` + `std::sync::Barrier` with
 //!   parallel first-touch initialization and `std::hint::black_box` elision guards.
 //! - Also reports a diagnostic read-only streaming bandwidth metric alongside Triad.
@@ -16,8 +16,10 @@ use std::time::Instant;
 
 /// Minimum safe total working-set floor across the 3 Triad arrays (`16 MiB`).
 pub const STREAM_MIN_WORKING_SET_BYTES: u64 = 16 * 1024 * 1024;
-/// Maximum safe total working-set cap across the 3 Triad arrays (`512 MiB`).
-pub const STREAM_MAX_WORKING_SET_BYTES: u64 = 512 * 1024 * 1024;
+/// Maximum safe total working-set cap across the 3 Triad arrays (`2048 MiB`).
+/// Sized so 96–128 MiB 3D V-Cache CPUs satisfy `4 * L3` per array (`1,152–1,536 MiB` total)
+/// when host free RAM permits (`<= 25% of avail_phys`), while small-L3 hosts stay unchanged.
+pub const STREAM_MAX_WORKING_SET_BYTES: u64 = 2048 * 1024 * 1024;
 /// Default minimum single-array size (`32 MiB`) when L3 is small (`<= 8 MiB`).
 pub const STREAM_DEFAULT_MIN_ARRAY_BYTES: u64 = 32 * 1024 * 1024;
 /// Exact STREAM Triad scalar constant matching McCalpin `stream.c`.
@@ -38,9 +40,10 @@ pub struct StreamSizingPlan {
 
 /// Computes safe, cache-bypassing STREAM Triad buffer sizes:
 /// - Targets `array_bytes >= max(4 * l3_cache_bytes, min_array_bytes)` (3 arrays total).
-/// - Strictly caps total working set at `<= min(25% of avail_phys_bytes, 512 MiB)`.
+/// - Strictly caps total working set at `<= min(25% of avail_phys_bytes, 2048 MiB)`.
 /// - Enforces a `>= 16 MiB` total working-set floor so degenerate inputs never allocate 0 bytes.
-/// - Aligns `elements_per_array` to a multiple of `8 * threads` (`64` bytes per thread chunk).
+/// - Aligns each thread's chunk to a 4 KiB OS page boundary (`512 * threads` `f64` elements)
+///   when it fits inside `max_total` (falling back to 64 B alignment on extreme thread counts).
 #[must_use]
 pub fn compute_stream_sizing(
     l3_cache_bytes: u64,
@@ -60,12 +63,26 @@ pub fn compute_stream_sizing(
     let ram_quarter = avail_phys_bytes / 4;
     let max_total = ram_quarter.clamp(STREAM_MIN_WORKING_SET_BYTES, STREAM_MAX_WORKING_SET_BYTES);
 
-    // Align per-array element count cleanly to `8 * threads` f64 elements (64 B per thread chunk).
-    // When `desired_total <= max_total`, round UP to the next `elem_align` multiple (clamped
-    // strictly `<= max_total`) so flooring never drops `bytes_per_array` just below `4 * L3`.
-    let elem_align = 8u64.saturating_mul(thread_count).max(8);
+    // Align per-array element count to 4 KiB OS page boundaries per thread (`512 * threads` f64s)
+    // to minimize cross-node boundary page sharing on NUMA hosts, falling back to 64 B alignment
+    // (`8 * threads` f64s, or `8` on extreme synthetic thread counts) so downward rounding never
+    // violates the `16 MiB` floor or pushes `total_working_set_bytes` above `max_total`.
+    let page_align = 512u64.saturating_mul(thread_count).max(512);
+    let cache_line_align = 8u64.saturating_mul(thread_count).max(8);
     let max_elems_per_array = (max_total / 3) / (size_of::<f64>() as u64);
-    let max_aligned_elems = ((max_elems_per_array / elem_align) * elem_align).max(elem_align);
+    let min_elems_per_array = STREAM_MIN_WORKING_SET_BYTES.div_ceil(3) / (size_of::<f64>() as u64);
+    let page_aligned_max = (max_elems_per_array / page_align) * page_align;
+    let elem_align = if page_align <= max_elems_per_array && page_aligned_max >= min_elems_per_array
+    {
+        page_align
+    } else if cache_line_align <= max_elems_per_array {
+        cache_line_align
+    } else {
+        8.min(max_elems_per_array.max(1))
+    };
+    let max_aligned_elems = ((max_elems_per_array / elem_align) * elem_align)
+        .max(elem_align)
+        .min(max_elems_per_array.max(1));
 
     let aligned_elems = if desired_total <= max_total {
         let min_per_array = STREAM_MIN_WORKING_SET_BYTES.div_ceil(3);
@@ -105,6 +122,8 @@ pub struct StreamBenchResult {
     pub working_set_bytes: u64,
     /// Minimum observed single-pass Triad duration in milliseconds.
     pub min_triad_pass_ms: f64,
+    /// Whether each single array satisfied McCalpin's `>= 4 * L3` cache-bypass target.
+    pub bypasses_l3_per_array: bool,
 }
 
 /// Runs multi-threaded STREAM Triad (`a[i] = b[i] + q * c[i]`) and read-only streaming across
@@ -121,7 +140,14 @@ where
     F: Fn(usize) + Sync,
 {
     let plan = compute_stream_sizing(l3_cache_bytes, avail_phys_bytes, min_array_bytes, threads);
-    run_stream_with_elements(plan.elements_per_array, threads, timed_iterations, pin_worker)
+    let mut result = run_stream_with_elements(
+        plan.elements_per_array,
+        threads,
+        timed_iterations,
+        pin_worker,
+    )?;
+    result.bypasses_l3_per_array = plan.bypasses_l3_per_array;
+    Ok(result)
 }
 
 /// Executes STREAM Triad and read-only streaming on 3 arrays of exact length `elements_per_array`.
@@ -259,6 +285,7 @@ where
         read_only_gb_s,
         working_set_bytes,
         min_triad_pass_ms: min_triad_secs * 1_000.0,
+        bypasses_l3_per_array: false,
     })
 }
 
@@ -299,8 +326,7 @@ pub(crate) fn stream_triad_slice(a: &mut [f64], b: &[f64], c: &[f64], scalar: f6
             unsafe { stream_triad_avx512(a, b, c, scalar) };
             return;
         }
-        if std::arch::is_x86_feature_detected!("avx2")
-            && std::arch::is_x86_feature_detected!("fma")
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
         {
             // SAFETY: AVX2 + FMA support verified dynamically immediately above.
             unsafe { stream_triad_avx2_fma(a, b, c, scalar) };

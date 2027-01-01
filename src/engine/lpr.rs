@@ -156,7 +156,8 @@ impl LprBaseline {
         prompt_tokens: u32,
         slots: u32,
     ) -> Self {
-        let mut base = Self::for_workload_with_options(quant, context_tokens, kv_dtype, prompt_tokens);
+        let mut base =
+            Self::for_workload_with_options(quant, context_tokens, kv_dtype, prompt_tokens);
         base.slots = if slots == 0 { 1 } else { slots };
         base
     }
@@ -421,7 +422,11 @@ pub fn solve_positive_quadratic(a: f64, b: f64, rhs: f64) -> f64 {
             return 0.0;
         }
         let denom = b_s + d_s.sqrt();
-        return if denom > 0.0 { (2.0 * r_s) / denom } else { 0.0 };
+        return if denom > 0.0 {
+            (2.0 * r_s) / denom
+        } else {
+            0.0
+        };
     }
     let denom = b_pos + disc.sqrt();
     if denom > 0.0 && denom.is_finite() {
@@ -682,7 +687,8 @@ fn diagnose_bottleneck(
         }
         if p_bw_b <= 0.0 {
             if launch_blocked {
-                reasons.push("configured decode_launch_overhead_ms exceeds tier token period budget");
+                reasons
+                    .push("configured decode_launch_overhead_ms exceeds tier token period budget");
             } else {
                 reasons.push("zero effective memory bandwidth or decode compute");
             }
@@ -771,7 +777,10 @@ fn diagnose_bottleneck(
             p_mem_b
         ),
         (Bottleneck::InsufficientHardware, _) => {
-            format!("{} tier unrunnable due to insufficient hardware.", tier.as_str())
+            format!(
+                "{} tier unrunnable due to insufficient hardware.",
+                tier.as_str()
+            )
         }
     };
 
@@ -835,7 +844,8 @@ pub fn evaluate_path_lpr(
         adapter_id: None,
         device_name,
         usable_memory_bytes,
-        effective_bandwidth_gb_s: sanitize_non_neg(effective_bw_bytes_per_sec) / BYTES_PER_DECIMAL_GB,
+        effective_bandwidth_gb_s: sanitize_non_neg(effective_bw_bytes_per_sec)
+            / BYTES_PER_DECIMAL_GB,
         effective_prefill_gflops: sanitize_non_neg(effective_compute_flops_per_sec) / DECIMAL_GIGA,
         realtime,
         interactive,
@@ -854,9 +864,7 @@ fn resolve_benchmarked_gpu_index(
             .get(idx)
             .filter(|gpu| snapshot.gpu_bench_for(&gpu.id).is_some())
             .map(|_| idx),
-        None => snapshot
-            .preferred_benchmarked_gpu()
-            .map(|(idx, _, _)| idx),
+        None => snapshot.preferred_benchmarked_gpu().map(|(idx, _, _)| idx),
     }
 }
 
@@ -1249,71 +1257,67 @@ pub fn evaluate_model_for_slots(
                             None
                         };
 
-                        let moe_candidate = min_cpu_moe_layers(
-                            model,
-                            quant,
-                            &gpu_req,
-                            mem.gpu_usable_vram_bytes,
-                        )
-                        .and_then(|cpu_moe_layers| {
-                            let routing = model.moe_routing?;
-                            let cpu_routed_bytes = ((cpu_moe_layers as f64
-                                / routing.moe_layers as f64)
-                                * quant.effective_bytes_per_param()
-                                * PARAMS_PER_BILLION
-                                * routing.routed_expert_params_b)
-                                .ceil() as u64;
-                            let cpu_needed =
-                                cpu_routed_bytes.saturating_add(cpu_req.runtime_overhead_bytes);
-                            if cpu_needed > mem.cpu_usable_ram_bytes {
-                                return None;
-                            }
-                            let tps = decode_tps_moe_offload(
-                                model,
-                                quant,
-                                effective_kv_eval,
-                                kv_dtype,
-                                cpu_moe_layers,
-                                gpu_bw_eff,
-                                gpu_comp_eff,
-                                cpu_bw_eff,
-                                cpu_comp_eff,
-                                config,
-                            );
-                            let pf = estimate_prefill_moe_offload(
-                                model,
-                                quant,
-                                prompt_tokens,
-                                kv_dtype,
-                                cpu_moe_layers,
-                                gpu_bw_eff,
-                                gpu_comp_eff,
-                                gpu_bench.thermal_stability_ratio,
-                                cpu_bw_eff,
-                                cpu_comp_eff,
-                                snapshot.cpu_bench.thermal_stability_ratio,
-                                config,
-                            );
-                            let combined_req = MemoryRequirement {
-                                weights_bytes: gpu_req.weights_bytes,
-                                kv_cache_bytes: gpu_req.kv_cache_bytes,
-                                runtime_overhead_bytes: gpu_req
-                                    .runtime_overhead_bytes
-                                    .saturating_add(cpu_req.runtime_overhead_bytes),
-                                total_required_bytes: gpu_req
-                                    .total_required_bytes
-                                    .saturating_add(cpu_req.runtime_overhead_bytes),
-                            };
-                            Some((
-                                ExecutionPlacement::HybridMoeOffload {
-                                    cpu_moe_layers,
-                                    total_moe_layers: routing.moe_layers,
-                                },
-                                combined_req,
-                                tps,
-                                pf,
-                            ))
-                        });
+                        let moe_candidate =
+                            min_cpu_moe_layers(model, quant, &gpu_req, mem.gpu_usable_vram_bytes)
+                                .and_then(|cpu_moe_layers| {
+                                    let routing = model.moe_routing?;
+                                    let cpu_routed_bytes =
+                                        ((cpu_moe_layers as f64 / routing.moe_layers as f64)
+                                            * quant.effective_bytes_per_param()
+                                            * PARAMS_PER_BILLION
+                                            * routing.routed_expert_params_b)
+                                            .ceil() as u64;
+                                    let cpu_needed = cpu_routed_bytes
+                                        .saturating_add(cpu_req.runtime_overhead_bytes);
+                                    if cpu_needed > mem.cpu_usable_ram_bytes {
+                                        return None;
+                                    }
+                                    let tps = decode_tps_moe_offload(
+                                        model,
+                                        quant,
+                                        effective_kv_eval,
+                                        kv_dtype,
+                                        cpu_moe_layers,
+                                        gpu_bw_eff,
+                                        gpu_comp_eff,
+                                        cpu_bw_eff,
+                                        cpu_comp_eff,
+                                        config,
+                                    );
+                                    let pf = estimate_prefill_moe_offload(
+                                        model,
+                                        quant,
+                                        prompt_tokens,
+                                        kv_dtype,
+                                        cpu_moe_layers,
+                                        gpu_bw_eff,
+                                        gpu_comp_eff,
+                                        gpu_bench.thermal_stability_ratio,
+                                        cpu_bw_eff,
+                                        cpu_comp_eff,
+                                        snapshot.cpu_bench.thermal_stability_ratio,
+                                        config,
+                                    );
+                                    let combined_req = MemoryRequirement {
+                                        weights_bytes: gpu_req.weights_bytes,
+                                        kv_cache_bytes: gpu_req.kv_cache_bytes,
+                                        runtime_overhead_bytes: gpu_req
+                                            .runtime_overhead_bytes
+                                            .saturating_add(cpu_req.runtime_overhead_bytes),
+                                        total_required_bytes: gpu_req
+                                            .total_required_bytes
+                                            .saturating_add(cpu_req.runtime_overhead_bytes),
+                                    };
+                                    Some((
+                                        ExecutionPlacement::HybridMoeOffload {
+                                            cpu_moe_layers,
+                                            total_moe_layers: routing.moe_layers,
+                                        },
+                                        combined_req,
+                                        tps,
+                                        pf,
+                                    ))
+                                });
 
                         let best_candidate = [
                             hybrid_candidate,
@@ -1378,17 +1382,14 @@ pub fn evaluate_model_for_slots(
                             config,
                         )
                     } else {
-                        unrunnable_prefill(
-                            prompt_tokens,
-                            gpu_bench.thermal_stability_ratio,
-                            config,
-                        )
+                        unrunnable_prefill(prompt_tokens, gpu_bench.thermal_stability_ratio, config)
                     };
 
                     match (uma_gpu_fits, cpu_fits) {
                         (true, true) => {
                             // Prefer whichever achieves the higher LPR tier, then faster decode TPS.
-                            let gpu_tier = LprTier::classify(uma_gpu_tps, uma_gpu_prefill.ttft_seconds);
+                            let gpu_tier =
+                                LprTier::classify(uma_gpu_tps, uma_gpu_prefill.ttft_seconds);
                             let cpu_tier = LprTier::classify(cpu_tps, cpu_prefill.ttft_seconds);
                             let pick_gpu = match (gpu_tier, cpu_tier) {
                                 (Some(gt), Some(ct)) if gt != ct => gt > ct,

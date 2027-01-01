@@ -70,7 +70,7 @@ impl GpuVendor {
             0x1002 | 0x1022 => Self::Amd,
             0x8086 => Self::Intel,
             0x106B => Self::Apple,
-            0x5143 | 0x4D4F => Self::Qualcomm,
+            0x5143 | 0x4D4F4351 => Self::Qualcomm,
             other => Self::Unknown(other),
         }
     }
@@ -125,6 +125,30 @@ pub enum GpuComputeClass {
     GenericIntegrated,
 }
 
+/// Returns `true` if `token` appears in `haystack` bounded by non-alphanumeric ASCII
+/// characters (or string edges), preventing e.g. `"T4"` matching `"T400"` or `"RX 560"`
+/// matching `"RX 5600"`. `token` must be non-empty ASCII.
+fn contains_token(haystack: &str, token: &str) -> bool {
+    debug_assert!(token.is_ascii());
+    let h = haystack.as_bytes();
+    let t = token.as_bytes();
+    if t.is_empty() || t.len() > h.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(token) {
+        let idx = start + rel;
+        let end = idx + t.len();
+        let left_ok = idx == 0 || !h[idx - 1].is_ascii_alphanumeric();
+        let right_ok = end == h.len() || !h[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
 impl GpuComputeClass {
     /// Infers the most accurate empirical [`GpuComputeClass`] from vendor, memory architecture,
     /// and adapter name string.
@@ -138,35 +162,66 @@ impl GpuComputeClass {
 
         match vendor {
             GpuVendor::Nvidia => {
-                if upper.contains("RTX")
-                    || upper.contains("TITAN V")
-                    || upper.contains("A100")
-                    || upper.contains("H100")
-                    || upper.contains("H200")
-                    || upper.contains("B100")
-                    || upper.contains("B200")
-                    || upper.contains("L40")
-                    || upper.contains(" L4")
-                    || upper.contains(" T4")
-                    || upper.contains("A6000")
-                    || upper.contains("A5000")
-                    || upper.contains("A4000")
-                    || upper.contains("A2000")
-                    || upper.contains("A40")
-                    || upper.contains("A30")
-                    || upper.contains("A10")
-                {
-                    Self::NvidiaTensor
-                } else if upper.contains("GTX")
-                    || upper.contains("GT ")
-                    || upper.contains("MX")
+                // Check non-matrix Turing entry workstation SKUs (TU117: 0 Tensor Cores) before
+                // matching datacenter T4, and handle Pascal/Maxwell/Kepler cleanly.
+                if contains_token(&upper, "T400")
+                    || contains_token(&upper, "T400E")
+                    || contains_token(&upper, "T600")
+                    || contains_token(&upper, "T1000")
+                    || upper.contains("GTX")
+                    || contains_token(&upper, "GT")
+                    || contains_token(&upper, "MX")
+                    || contains_token(&upper, "920MX")
+                    || contains_token(&upper, "930MX")
+                    || contains_token(&upper, "940MX")
+                    || upper.contains("MX1")
+                    || upper.contains("MX2")
+                    || upper.contains("MX3")
+                    || upper.contains("MX4")
+                    || upper.contains("MX5")
                     || upper.contains("PASCAL")
                     || upper.contains("MAXWELL")
                     || upper.contains("QUADRO P")
                     || upper.contains("QUADRO M")
                     || upper.contains("QUADRO K")
+                    || upper.contains("TESLA P")
+                    || upper.contains("TESLA M")
+                    || upper.contains("TESLA K")
+                    || (upper.contains("TITAN X") && !upper.contains("RTX"))
                 {
                     Self::LegacyNonMatrix
+                } else if upper.contains("RTX")
+                    || upper.contains("TITAN V")
+                    || contains_token(&upper, "V100")
+                    || contains_token(&upper, "GV100")
+                    || contains_token(&upper, "A100")
+                    || contains_token(&upper, "A800")
+                    || contains_token(&upper, "H100")
+                    || contains_token(&upper, "H200")
+                    || contains_token(&upper, "H800")
+                    || contains_token(&upper, "GH200")
+                    || contains_token(&upper, "H20")
+                    || contains_token(&upper, "B100")
+                    || contains_token(&upper, "B200")
+                    || contains_token(&upper, "GB200")
+                    || contains_token(&upper, "L40")
+                    || contains_token(&upper, "L40S")
+                    || contains_token(&upper, "L20")
+                    || contains_token(&upper, "L4")
+                    || contains_token(&upper, "L2")
+                    || contains_token(&upper, "T4")
+                    || contains_token(&upper, "A6000")
+                    || contains_token(&upper, "A5000")
+                    || contains_token(&upper, "A4000")
+                    || contains_token(&upper, "A2000")
+                    || contains_token(&upper, "A40")
+                    || contains_token(&upper, "A30")
+                    || contains_token(&upper, "A16")
+                    || contains_token(&upper, "A10")
+                    || contains_token(&upper, "A10G")
+                    || contains_token(&upper, "A2")
+                {
+                    Self::NvidiaTensor
                 } else {
                     match memory_arch {
                         GpuMemoryArchitecture::Discrete => Self::GenericDiscrete,
@@ -180,18 +235,30 @@ impl GpuComputeClass {
                         || upper.contains("RX 8")
                         || upper.contains("RX 9")
                         || upper.contains("W7")
+                        || contains_token(&upper, "R9700")
                         || upper.contains("RDNA 3")
                         || upper.contains("RDNA 4")
                     {
                         Self::AmdRdnaDiscrete
                     } else if upper.contains("VEGA")
+                        || upper.contains("RADEON VII")
                         || upper.contains("POLARIS")
                         || upper.contains("RX 4")
-                        || upper.contains("RX 550")
-                        || upper.contains("RX 560")
-                        || upper.contains("RX 570")
-                        || upper.contains("RX 580")
-                        || upper.contains("RX 590")
+                        || contains_token(&upper, "RX 550")
+                        || contains_token(&upper, "RX 550X")
+                        || contains_token(&upper, "RX 560")
+                        || contains_token(&upper, "RX 560X")
+                        || contains_token(&upper, "RX 570")
+                        || contains_token(&upper, "RX 570X")
+                        || contains_token(&upper, "RX 580")
+                        || contains_token(&upper, "RX 580X")
+                        || contains_token(&upper, "RX 590")
+                        || contains_token(&upper, "RX 590X")
+                        // RDNA 1 (Navi 10/14) lacks WMMA matrix accelerators.
+                        || upper.contains("RX 5300")
+                        || upper.contains("RX 5500")
+                        || upper.contains("RX 5600")
+                        || upper.contains("RX 5700")
                         || upper.contains("R9 ")
                         || upper.contains("R7 ")
                     {
@@ -204,10 +271,14 @@ impl GpuComputeClass {
                     if upper.contains("780M")
                         || upper.contains("760M")
                         || upper.contains("740M")
+                        || upper.contains("840M")
+                        || upper.contains("860M")
                         || upper.contains("880M")
                         || upper.contains("890M")
-                        || upper.contains("8060S")
+                        || upper.contains("8040S")
                         || upper.contains("8050S")
+                        || upper.contains("8060S")
+                        // Note: 680M/660M (RDNA 2) lack WMMA; retained here pending llama-bench data.
                         || upper.contains("680M")
                         || upper.contains("660M")
                         || upper.contains("RDNA")
@@ -220,14 +291,31 @@ impl GpuComputeClass {
                 }
             },
             GpuVendor::Intel => {
-                if upper.contains("ARC")
-                    || upper.contains("140V")
+                let has_explicit_xmx_sku = upper.contains("140V")
                     || upper.contains("130V")
-                    || upper.contains("B580")
-                    || upper.contains("B570")
-                    || upper.contains("XMX")
+                    || upper.contains("140T")
+                    || upper.contains("130T")
+                    || contains_token(&upper, "B580")
+                    || contains_token(&upper, "B570")
+                    || upper.contains("A770")
+                    || upper.contains("A750")
+                    || upper.contains("A730M")
+                    || upper.contains("A580")
+                    || upper.contains("A550M")
+                    || upper.contains("A380")
+                    || upper.contains("A370M")
+                    || upper.contains("A350M")
+                    || upper.contains("A310")
+                    || contains_token(&upper, "XMX");
+                let has_arc_token = contains_token(&upper, "ARC");
+
+                if has_explicit_xmx_sku
+                    || (memory_arch == GpuMemoryArchitecture::Discrete && has_arc_token)
                 {
                     Self::IntelXmx
+                } else if has_arc_token && memory_arch == GpuMemoryArchitecture::UnifiedUma {
+                    // Meteor Lake Xe-LPG ("Intel(R) Arc(TM) Graphics") uses DP4a without XMX.
+                    Self::GenericIntegrated
                 } else if upper.contains("IRIS")
                     || upper.contains("UHD")
                     || upper.contains("HD GRAPHICS")
@@ -483,9 +571,8 @@ impl SystemHardwareInfo {
 
                 // GPU usable budget cannot exceed the shared physical pool's available headroom,
                 // and CPU usable RAM must likewise stay within `combined_usable_bytes`.
-                let gpu_usable_vram_bytes = gpu
-                    .usable_local_vram_bytes()
-                    .min(combined_usable_bytes);
+                let gpu_usable_vram_bytes =
+                    gpu.usable_local_vram_bytes().min(combined_usable_bytes);
                 let cpu_usable_ram_bytes = cpu_usable_ram_bytes.min(combined_usable_bytes);
 
                 MemoryPoolAccounting {
@@ -503,8 +590,8 @@ impl SystemHardwareInfo {
                     .total_phys_bytes
                     .saturating_add(gpu.dedicated_vram_bytes);
                 let gpu_usable_vram_bytes = gpu.usable_local_vram_bytes();
-                let combined_usable_bytes = gpu_usable_vram_bytes
-                    .saturating_add(cpu_usable_ram_bytes);
+                let combined_usable_bytes =
+                    gpu_usable_vram_bytes.saturating_add(cpu_usable_ram_bytes);
                 let wddm_shared_spill_pool_bytes = if gpu.non_local_budget_bytes > 0 {
                     gpu.non_local_budget_bytes
                 } else {
@@ -574,7 +661,7 @@ pub struct CpuBenchConfig {
     /// Duration / thoroughness preset (`Quick`, `Standard`, `Soak`).
     pub mode: BenchMode,
     /// Minimum single-array size in **bytes** (effective size targets `max(min_array_bytes, 4 * L3)`,
-    /// safely capped within `min(25% avail_phys, 512 MiB)` total working set).
+    /// safely capped within `min(25% avail_phys, 2048 MiB)` total working set).
     pub min_array_bytes: u64,
     /// Number of timed STREAM Triad passes (excluding iteration 0 warmup).
     pub stream_iterations: u32,
@@ -675,6 +762,10 @@ pub struct CpuBenchmarkResult {
     pub threads_used: u32,
     /// Total STREAM Triad working set across all 3 arrays in **bytes** (`3 * array_bytes`).
     pub working_set_bytes: u64,
+    /// Whether each single STREAM array met McCalpin's `>= 4 * L3` cache-bypass target
+    /// (`None` in legacy JSON reports emitted before this field existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypasses_l3_per_array: Option<bool>,
 }
 
 impl CpuBenchmarkResult {
@@ -757,8 +848,14 @@ impl GpuBenchmarkResult {
     /// Returns effective unidirectional PCIe bandwidth in **decimal GB/s** if measured.
     #[must_use]
     pub fn pcie_unidirectional_gb_s(&self) -> Option<f64> {
-        let h2d = self.pcie_h2d_gb_s.map(sanitize_positive).filter(|&v| v > 0.0);
-        let d2h = self.pcie_d2h_gb_s.map(sanitize_positive).filter(|&v| v > 0.0);
+        let h2d = self
+            .pcie_h2d_gb_s
+            .map(sanitize_positive)
+            .filter(|&v| v > 0.0);
+        let d2h = self
+            .pcie_d2h_gb_s
+            .map(sanitize_positive)
+            .filter(|&v| v > 0.0);
         match (h2d, d2h) {
             (Some(h), Some(d)) => Some(0.5 * (h + d)),
             (Some(h), None) => Some(h),
@@ -800,9 +897,11 @@ impl SystemBenchmarkSnapshot {
         {
             return Some((pref_idx, gpu, bench));
         }
-        self.hardware.gpus.iter().enumerate().find_map(|(idx, gpu)| {
-            self.gpu_bench_for(&gpu.id).map(|bench| (idx, gpu, bench))
-        })
+        self.hardware
+            .gpus
+            .iter()
+            .enumerate()
+            .find_map(|(idx, gpu)| self.gpu_bench_for(&gpu.id).map(|bench| (idx, gpu, bench)))
     }
 }
 

@@ -355,7 +355,11 @@ mod tests {
         let mut seen_repos = HashSet::new();
         for m in &registry.models {
             assert!(!m.name.is_empty());
-            assert!(seen_repos.insert(m.repo_id.as_str()), "duplicate {}", m.repo_id);
+            assert!(
+                seen_repos.insert(m.repo_id.as_str()),
+                "duplicate {}",
+                m.repo_id
+            );
             assert!(m.total_params_b > 0.0 && m.total_params_b.is_finite());
             assert!(m.active_params_b > 0.0 && m.active_params_b <= m.total_params_b);
             assert!(m.num_layers > 0);

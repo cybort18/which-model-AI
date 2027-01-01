@@ -60,11 +60,12 @@ fn main() {
     }
 
     let pkg_name = env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "which-model-ai".to_owned());
-    let pkg_version = env::var("CARGO_PKG_VERSION")
-        .unwrap_or_else(|_| format!("{major}.{minor}.{patch}"));
+    let pkg_version =
+        env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| format!("{major}.{minor}.{patch}"));
     let file_version = format!("{major}.{minor}.{patch}.0");
-    let description = env::var("CARGO_PKG_DESCRIPTION")
-        .unwrap_or_else(|_| "Hardware-grounded local LLM estimator and LPR v1.0 benchmark CLI".to_owned());
+    let description = env::var("CARGO_PKG_DESCRIPTION").unwrap_or_else(|_| {
+        "Hardware-grounded local LLM estimator and LPR v1.0 benchmark CLI".to_owned()
+    });
     let repository = env::var("CARGO_PKG_REPOSITORY")
         .unwrap_or_else(|_| "https://github.com/cybort18/which-model-AI".to_owned());
     let original_filename = format!("{pkg_name}.exe");
@@ -141,7 +142,10 @@ END\n",
     }
 
     if !res_path.is_file() {
-        panic!("rc.exe reported success but did not produce {}", res_path.display());
+        panic!(
+            "rc.exe reported success but did not produce {}",
+            res_path.display()
+        );
     }
 
     // Attach VERSIONINFO strictly to binary targets (`which-model-ai.exe`), not libs or unit tests.
@@ -197,7 +201,12 @@ fn find_rc_exe() -> Option<PathBuf> {
     let mut roots = Vec::new();
     for env_key in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Some(val) = env::var_os(env_key) {
-            roots.push(PathBuf::from(val).join("Windows Kits").join("10").join("bin"));
+            roots.push(
+                PathBuf::from(val)
+                    .join("Windows Kits")
+                    .join("10")
+                    .join("bin"),
+            );
         }
     }
     if roots.is_empty() {

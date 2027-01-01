@@ -2,6 +2,7 @@
 name = "which-model-ai"
 version = "0.2.3"
 edition = "2024"
+rust-version = "1.90"
 description = "Hardware-grounded local LLM estimator and LPR v1.0 roofline benchmark CLI"
 license = "Apache-2.0"
 repository = "https://github.com/cybort18/which-model-AI"

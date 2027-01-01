@@ -181,8 +181,8 @@ where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    let iter = std::iter::once(OsString::from("which-model-ai"))
-        .chain(args.into_iter().map(Into::into));
+    let iter =
+        std::iter::once(OsString::from("which-model-ai")).chain(args.into_iter().map(Into::into));
     parse_with_parser(lexopt::Parser::from_iter(iter))
 }
 

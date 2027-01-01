@@ -307,6 +307,11 @@ pub fn render_terminal_report(
         ))
     );
     write_tier_table(&mut out, primary, st);
+    if opts.context_tokens >= 16_384 {
+        let note = "Note: Headline LPR uses a canonical GQA KV curve (0.32x-3.62x spread across 48 dense GQA models; excludes SWA/MLA). Check exact per-model fit below.";
+        let _ = writeln!(out, "  {}", st.dim(note));
+    }
+
     for alt in &report.alternative_paths {
         let _ = writeln!(
             out,
@@ -651,6 +656,10 @@ fn write_hardware_section(
         cb.sustained_fp32_gflops(),
         cpu_tau,
     );
+    if cb.bypasses_l3_per_array == Some(false) {
+        let warn = "Warning: CPU STREAM array size was capped below 4x L3 cache per array (large-L3 X3D/server CPU or low free RAM); measured DRAM bandwidth may include L3 cache effects.";
+        let _ = writeln!(out, "  {}", st.yellow(warn));
+    }
 
     let _ = writeln!(
         out,
@@ -720,12 +729,7 @@ fn write_hardware_section(
     }
 }
 
-fn write_models_table(
-    out: &mut String,
-    models: &[&EvaluatedModel],
-    prompt_label: &str,
-    st: Style,
-) {
+fn write_models_table(out: &mut String, models: &[&EvaluatedModel], prompt_label: &str, st: Style) {
     let prompt_col = format!("{prompt_label} Prompt");
     let headers = [
         "Model",
@@ -835,7 +839,11 @@ fn write_explain_appendix(
     config: &CalibrationConfig,
     st: Style,
 ) {
-    let _ = writeln!(out, "{}", st.bold("ROOFLINE METHODOLOGY & CALIBRATION (--explain)"));
+    let _ = writeln!(
+        out,
+        "{}",
+        st.bold("ROOFLINE METHODOLOGY & CALIBRATION (--explain)")
+    );
     let _ = writeln!(out, "  Formulas:");
     let _ = writeln!(
         out,
@@ -853,6 +861,16 @@ fn write_explain_appendix(
         out,
         "    LPR P_max   = min(P_mem, P_bw, P_comp) across Realtime / Interactive / Usable tiers"
     );
+    let _ = writeln!(
+        out,
+        "    LPR KV curve: 40.5 * sqrt(P_B) KiB/tok FP16 (48 dense GQA models: log-log R^2 = 0.54, MAPE = 42.8%, 0.32x-3.62x spread; excludes SWA/MLA). Model table above uses exact config.json KV specs."
+    );
+    if !snapshot.gpu_benches.is_empty() {
+        let _ = writeln!(
+            out,
+            "    GPU prefill : DX12 FXC SM 5.1 measures FP32 FMA (lowered to HLSL mad; not Tensor Cores/WMMA/XMX), scaled by k_comp_vs_fp32; real llama-bench prefill typically varies +/-15-25%."
+        );
+    }
 
     let _ = writeln!(out, "  Active Coefficients:");
     let tied_surcharge =

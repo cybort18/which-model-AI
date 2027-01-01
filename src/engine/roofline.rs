@@ -25,8 +25,11 @@ pub const BYTES_PER_GIB: f64 = 1_073_741_824.0;
 /// Exact decimal GB in bytes (`10^9`).
 pub const BYTES_PER_DECIMAL_GB: f64 = DECIMAL_GIGA;
 
-/// Canonical abstract GQA FP16 KV cache coefficient (`40.5 * sqrt(P_B)` KiB/tok) fitted across
-/// 18 verified dense GQA models (1.2B–72.7B) in `docs/research_models_and_math.md` §3.3.
+/// Canonical abstract GQA FP16 KV cache coefficient (`40.5 * sqrt(P_B)` KiB/tok), originally
+/// fitted across 18 dense GQA models (1.2B-72.7B, log-log `R^2 = 0.756`); across the current 48
+/// dense `standard_gqa` registry models (0.135B-72.706B): log-log `R^2 = 0.545`, MAPE = `42.8%`,
+/// `actual / pred` spread `0.322x-3.624x` (excludes SWA/MLA). Per-model evaluations always use
+/// exact `config.json` KV geometry.
 pub const CANONICAL_GQA_KV_FP16_KIB_PER_TOK_SQRT_PB: f64 = 40.5;
 
 /// Minimum allowed prefill saturation / efficiency factor `tau`.
@@ -313,12 +316,24 @@ impl CalibrationConfig {
     pub fn validate(&self) -> Result<(), String> {
         let unit_fields = [
             ("eta_bw_gpu_discrete", self.eta_bw_gpu_discrete),
-            ("eta_bw_gpu_integrated_modern", self.eta_bw_gpu_integrated_modern),
-            ("eta_bw_gpu_integrated_default", self.eta_bw_gpu_integrated_default),
-            ("eta_bw_gpu_integrated_legacy", self.eta_bw_gpu_integrated_legacy),
+            (
+                "eta_bw_gpu_integrated_modern",
+                self.eta_bw_gpu_integrated_modern,
+            ),
+            (
+                "eta_bw_gpu_integrated_default",
+                self.eta_bw_gpu_integrated_default,
+            ),
+            (
+                "eta_bw_gpu_integrated_legacy",
+                self.eta_bw_gpu_integrated_legacy,
+            ),
             ("eta_bw_cpu_simd", self.eta_bw_cpu_simd),
             ("eta_comp_cpu_int8", self.eta_comp_cpu_int8),
-            ("wddm_pcie_spill_efficiency", self.wddm_pcie_spill_efficiency),
+            (
+                "wddm_pcie_spill_efficiency",
+                self.wddm_pcie_spill_efficiency,
+            ),
         ];
         for (name, val) in unit_fields {
             if !val.is_finite() || val <= 0.0 || val > 1.0 {
@@ -338,7 +353,10 @@ impl CalibrationConfig {
             ("k_comp_generic_integrated", self.k_comp_generic_integrated),
             ("k_comp_cpu_vs_fp32", self.k_comp_cpu_vs_fp32),
             ("hybrid_sync_latency_ms", self.hybrid_sync_latency_ms),
-            ("wddm_page_fault_latency_ms", self.wddm_page_fault_latency_ms),
+            (
+                "wddm_page_fault_latency_ms",
+                self.wddm_page_fault_latency_ms,
+            ),
             ("default_pcie_gb_s", self.default_pcie_gb_s),
             ("decode_launch_overhead_ms", self.decode_launch_overhead_ms),
         ];
@@ -389,8 +407,8 @@ impl CalibrationConfig {
     /// Parses a partial or full JSON calibration override (UTF-8 BOM safe) and validates all fields.
     pub fn from_json_str(raw: &str) -> Result<Self, String> {
         let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-        let cfg: Self = serde_json::from_str(stripped)
-            .map_err(|e| format!("invalid calibration JSON: {e}"))?;
+        let cfg: Self =
+            serde_json::from_str(stripped).map_err(|e| format!("invalid calibration JSON: {e}"))?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -736,7 +754,15 @@ pub fn estimate_memory_requirement(
     backend: BackendKind,
     config: &CalibrationConfig,
 ) -> MemoryRequirement {
-    estimate_memory_requirement_for_slots(model, quant, context_tokens, kv_dtype, 1, backend, config)
+    estimate_memory_requirement_for_slots(
+        model,
+        quant,
+        context_tokens,
+        kv_dtype,
+        1,
+        backend,
+        config,
+    )
 }
 
 /// Computes exact byte-level [`MemoryRequirement`] reserving `slots` concurrent KV cache windows
@@ -760,9 +786,7 @@ pub fn estimate_memory_requirement_for_slots(
     let slot_count = f64::from(slots.max(1));
     let kv_cache_bytes =
         f64_to_u64_bytes(model.kv_spec.kv_cache_bytes_f64(context_tokens, kv_dtype) * slot_count);
-    let runtime_overhead_bytes = config
-        .overhead_profile_for(backend)
-        .overhead_bytes(total_p);
+    let runtime_overhead_bytes = config.overhead_profile_for(backend).overhead_bytes(total_p);
     let total_required_bytes = weights_bytes
         .saturating_add(kv_cache_bytes)
         .saturating_add(runtime_overhead_bytes);
@@ -1113,11 +1137,12 @@ pub fn min_cpu_moe_layers(
     {
         return None;
     }
-    let routed_total_bytes = quant.effective_bytes_per_param()
-        * PARAMS_PER_BILLION
-        * routing.routed_expert_params_b;
+    let routed_total_bytes =
+        quant.effective_bytes_per_param() * PARAMS_PER_BILLION * routing.routed_expert_params_b;
     let routed_total_u64 = f64_to_u64_bytes(routed_total_bytes).min(gpu_req.weights_bytes);
-    let non_routed_gpu_bytes = gpu_req.total_required_bytes.saturating_sub(routed_total_u64);
+    let non_routed_gpu_bytes = gpu_req
+        .total_required_bytes
+        .saturating_sub(routed_total_u64);
     if non_routed_gpu_bytes > gpu_usable_vram_bytes || routed_total_bytes <= 0.0 {
         return None;
     }
@@ -1172,9 +1197,8 @@ pub fn decode_tps_moe_offload(
     }
 
     let cpu_frac = (k as f64) / (routing.moe_layers as f64);
-    let active_routed_bytes = quant.effective_bytes_per_param()
-        * PARAMS_PER_BILLION
-        * routing.active_routed_params_b;
+    let active_routed_bytes =
+        quant.effective_bytes_per_param() * PARAMS_PER_BILLION * routing.active_routed_params_b;
     let total_read = decode_bytes_per_token_f64(model, quant, kv_eval_tokens, kv_dtype);
     let cpu_read = (cpu_frac * active_routed_bytes).min(total_read);
     let gpu_read = (total_read - cpu_read).max(0.0);
@@ -1555,8 +1579,7 @@ pub fn prefill_total_flops(model: &ModelSpec, prompt_tokens: u32) -> f64 {
             ..
         } => {
             let c_w = prompt_tokens.min(sliding_window) as f64;
-            (global_layers as f64) * s * s
-                + (local_layers as f64) * (2.0 * s * c_w - c_w * c_w)
+            (global_layers as f64) * s * s + (local_layers as f64) * (2.0 * s * c_w - c_w * c_w)
         }
         _ => (model.num_layers as f64) * s * s,
     };
@@ -1572,9 +1595,7 @@ pub fn prefill_total_flops(model: &ModelSpec, prompt_tokens: u32) -> f64 {
                 * ((nope + qk_rope_head_dim + v) as f64)
         }
         _ => {
-            2.0 * effective_pair_area
-                * (model.num_attention_heads as f64)
-                * (model.head_dim as f64)
+            2.0 * effective_pair_area * (model.num_attention_heads as f64) * (model.head_dim as f64)
         }
     };
     linear_flops + causal_attn_flops

@@ -86,5 +86,6 @@ where
         thermal_stability_ratio: Some(compute_res.thermal_tau),
         threads_used: threads,
         working_set_bytes: stream_res.working_set_bytes,
+        bypasses_l3_per_array: Some(stream_res.bypasses_l3_per_array),
     })
 }

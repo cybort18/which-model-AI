@@ -97,7 +97,7 @@ pub fn make_fp32_tiles() -> ([f32; 8], [f32; 8]) {
     for i in 0..8 {
         let step = (i % 4) as f32 * 0.001;
         decay[i] = 0.999 - step; // [0.996, 0.999]
-        bias[i] = 0.001 + step;  // fixed point = bias / (1 - decay) == 1.0!
+        bias[i] = 0.001 + step; // fixed point = bias / (1 - decay) == 1.0!
     }
     (decay, bias)
 }
@@ -145,7 +145,7 @@ where
             black_box(fp32_fma_dispatch(dispatch, &decay, &bias, iters));
         },
         4_096,
-    );
+    )?;
     let int8_sample_ms = (sample_ms * 0.5).clamp(25.0, 150.0);
     let int8_iters_per_sample = calibrate_iters(
         thread_count,
@@ -155,7 +155,7 @@ where
             black_box(int8_q4_dot_dispatch(dispatch, &weights, &acts, iters));
         },
         2_048,
-    );
+    )?;
 
     let warmup_duration = Duration::from_millis(config.warmup_ms as u64);
     let sustained_duration = Duration::from_millis(config.sustained_ms as u64);
@@ -218,8 +218,12 @@ where
                 for _ in 0..int8_samples_target {
                     barrier.wait();
                     let t_start = Instant::now();
-                    let sum =
-                        int8_q4_dot_dispatch(dispatch, weights_ref, acts_ref, int8_iters_per_sample);
+                    let sum = int8_q4_dot_dispatch(
+                        dispatch,
+                        weights_ref,
+                        acts_ref,
+                        int8_iters_per_sample,
+                    );
                     black_box(sum);
                     let t_end = Instant::now();
                     barrier.wait();
@@ -275,23 +279,23 @@ where
         ));
     }
 
-    let int8_ops_total = (thread_count as f64)
-        * (int8_iters_per_sample as f64)
-        * (INT8_OPS_PER_ITER as f64);
-    let int8_samples: Vec<f64> = crate::bench::cpu_stream::aggregate_pass_wall_secs(&all_int8_spans)
-        .into_iter()
-        .filter(|&dt| dt > 0.0)
-        .map(|dt| int8_ops_total / (dt * DECIMAL_GIGA))
-        .collect();
+    let int8_ops_total =
+        (thread_count as f64) * (int8_iters_per_sample as f64) * (INT8_OPS_PER_ITER as f64);
+    let int8_samples: Vec<f64> =
+        crate::bench::cpu_stream::aggregate_pass_wall_secs(&all_int8_spans)
+            .into_iter()
+            .filter(|&dt| dt > 0.0)
+            .map(|dt| int8_ops_total / (dt * DECIMAL_GIGA))
+            .collect();
 
-    let fp32_flops_total = (thread_count as f64)
-        * (fp32_iters_per_sample as f64)
-        * (FP32_FLOPS_PER_ITER as f64);
-    let fp32_samples: Vec<f64> = crate::bench::cpu_stream::aggregate_pass_wall_secs(&all_fp32_spans)
-        .into_iter()
-        .filter(|&dt| dt > 0.0)
-        .map(|dt| fp32_flops_total / (dt * DECIMAL_GIGA))
-        .collect();
+    let fp32_flops_total =
+        (thread_count as f64) * (fp32_iters_per_sample as f64) * (FP32_FLOPS_PER_ITER as f64);
+    let fp32_samples: Vec<f64> =
+        crate::bench::cpu_stream::aggregate_pass_wall_secs(&all_fp32_spans)
+            .into_iter()
+            .filter(|&dt| dt > 0.0)
+            .map(|dt| fp32_flops_total / (dt * DECIMAL_GIGA))
+            .collect();
 
     if fp32_samples.is_empty() || int8_samples.is_empty() {
         return Err(PlatformError::BenchmarkFailed(
@@ -299,20 +303,14 @@ where
         ));
     }
 
-    let fp32_burst_gflops = fp32_samples
-        .iter()
-        .copied()
-        .fold(0.0_f64, f64::max);
+    let fp32_burst_gflops = fp32_samples.iter().copied().fold(0.0_f64, f64::max);
 
     // Steady-state sustained throughput = median of the second half of samples.
     let half_start = fp32_samples.len() / 2;
     let fp32_sustained_gflops = median(&fp32_samples[half_start..]);
     let thermal_tau = compute_thermal_tau(fp32_burst_gflops, fp32_sustained_gflops);
 
-    let int8_burst_gops = int8_samples
-        .iter()
-        .copied()
-        .fold(0.0_f64, f64::max);
+    let int8_burst_gops = int8_samples.iter().copied().fold(0.0_f64, f64::max);
 
     Ok(CpuComputeBenchResult {
         dispatch,
@@ -330,7 +328,7 @@ fn calibrate_iters<P, K>(
     pin_worker: &P,
     kernel: K,
     initial_iters: u64,
-) -> u64
+) -> Result<u64, PlatformError>
 where
     P: Fn(usize) + Sync,
     K: Fn(u64) + Sync,
@@ -354,11 +352,13 @@ where
                     (t_start, t_end)
                 }));
             }
-            handles
-                .into_iter()
-                .filter_map(|h| h.join().ok())
-                .collect()
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
         });
+        if spans.len() != thread_count {
+            return Err(PlatformError::BenchmarkFailed(
+                "CPU compute calibration worker thread failed to complete".to_owned(),
+            ));
+        }
         let dt_ms = if let (Some(min_start), Some(max_end)) = (
             spans.iter().map(|&(s, _)| s).min(),
             spans.iter().map(|&(_, e)| e).max(),
@@ -370,12 +370,12 @@ where
 
         if dt_ms >= 10.0 {
             let scaled = ((iters as f64) * (target_ms / dt_ms)).round() as u64;
-            return scaled.clamp(256, 50_000_000);
+            return Ok(scaled.clamp(256, 50_000_000));
         }
         iters = iters.saturating_mul(4).min(50_000_000);
     }
 
-    iters
+    Ok(iters)
 }
 
 // ============================================================================
@@ -712,10 +712,7 @@ pub unsafe fn int8_q4_dot_avx2(
             }
         }
 
-        let sum_vec = _mm256_add_epi32(
-            _mm256_add_epi32(acc0, acc1),
-            _mm256_add_epi32(acc2, acc3),
-        );
+        let sum_vec = _mm256_add_epi32(_mm256_add_epi32(acc0, acc1), _mm256_add_epi32(acc2, acc3));
         let mut lanes = [0_i32; 8];
         unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast::<__m256i>(), sum_vec) };
         total += lanes.iter().map(|&v| v as i64).sum::<i64>();
@@ -786,10 +783,7 @@ pub unsafe fn int8_q4_dot_avx512_vnni(
             }
         }
 
-        let sum_vec = _mm512_add_epi32(
-            _mm512_add_epi32(acc0, acc1),
-            _mm512_add_epi32(acc2, acc3),
-        );
+        let sum_vec = _mm512_add_epi32(_mm512_add_epi32(acc0, acc1), _mm512_add_epi32(acc2, acc3));
         let mut lanes = [0_i32; 16];
         unsafe { _mm512_storeu_si512(lanes.as_mut_ptr().cast(), sum_vec) };
         total += lanes.iter().map(|&v| v as i64).sum::<i64>();
