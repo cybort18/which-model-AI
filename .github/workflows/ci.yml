@@ -164,7 +164,9 @@ jobs:
           ldd_out=$(ldd "$musl_bin" 2>&1 || true)
           echo "musl ldd output: $ldd_out"
           echo "$ldd_out" | grep -qiE 'not a dynamic executable|statically linked'
-          file "$musl_bin" | grep -q 'statically linked'
+          file_out=$(file "$musl_bin")
+          echo "musl file output: $file_out"
+          echo "$file_out" | grep -qiE 'statically linked|static-pie linked'
 
           for bin in "$gnu_bin" "$musl_bin"; do
             echo "Smoke-testing $bin (--quick --json)..."

@@ -174,7 +174,9 @@ jobs:
           ldd_out=$(ldd "$dst" 2>&1 || true)
           echo "musl ldd output: $ldd_out"
           echo "$ldd_out" | grep -qiE 'not a dynamic executable|statically linked'
-          file "$dst" | grep -q 'statically linked'
+          file_out=$(file "$dst")
+          echo "musl file output: $file_out"
+          echo "$file_out" | grep -qiE 'statically linked|static-pie linked'
 
           "$dst" --version
           "$dst" --quick --json > "$RUNNER_TEMP/smoke-musl.json"
