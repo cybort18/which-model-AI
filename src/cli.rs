@@ -1,4 +1,4 @@
-//! Zero-dependency CLI argument parser built on [`lexopt`].
+//! CLI argument parser built on [`lexopt`].
 //!
 //! Exit code conventions:
 //! - `0`: success, `--help`, or `--version`

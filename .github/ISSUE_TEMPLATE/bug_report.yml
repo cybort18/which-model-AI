@@ -14,8 +14,11 @@ body:
     attributes:
       label: How did you run which-model-ai?
       options:
-        - "scripts/run.ps1 (irm | iex)"
+        - "scripts/run.ps1 (Windows irm | iex)"
+        - "scripts/run.sh (Linux curl | sh)"
         - "GitHub Release binary (which-model-ai-windows-x86_64.exe)"
+        - "GitHub Release binary (which-model-ai-linux-x86_64)"
+        - "GitHub Release binary (which-model-ai-linux-x86_64-musl)"
         - "Built from source (cargo build --release)"
     validations:
       required: true
@@ -25,16 +28,16 @@ body:
     attributes:
       label: Version or Commit
       description: Output of `which-model-ai --version` (or git commit hash if built from source).
-      placeholder: "which-model-ai 0.1.0"
+      placeholder: "which-model-ai 0.3.0"
     validations:
       required: true
 
   - type: input
     id: os
     attributes:
-      label: Windows Version and Build
-      description: Example from `winver` or `[System.Environment]::OSVersion.VersionString`.
-      placeholder: "Windows 11 24H2 (Build 26100)"
+      label: Operating System and Version
+      description: Windows (`winver` / `[System.Environment]::OSVersion.VersionString`) or Linux distro/kernel/glibc (`uname -a`, `ldd --version`).
+      placeholder: "Windows 11 24H2 (Build 26100) / Ubuntu 24.04 (Linux 6.8, glibc 2.39)"
     validations:
       required: true
 
@@ -51,7 +54,7 @@ body:
     id: command
     attributes:
       label: Exact Command and Flags
-      placeholder: "which-model-ai.exe --standard --explain"
+      placeholder: "which-model-ai --standard --explain"
     validations:
       required: true
 

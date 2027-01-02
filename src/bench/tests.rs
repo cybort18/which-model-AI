@@ -1,5 +1,5 @@
-//! Unit tests for M2: STREAM buffer sizing & L3-bypass bounds, SIMD numerical equivalence
-//! (AVX2/AVX-512 == scalar), `tau` clamping, and native Windows telemetry invariants.
+//! Unit tests for STREAM buffer sizing & L3-bypass bounds, SIMD numerical equivalence
+//! (AVX2/AVX-512 == scalar), `tau` clamping, Vulkan/DX12 adapter matching, and native Windows invariants.
 
 use crate::bench::cpu_compute::{
     SimdDispatch, compute_thermal_tau, fp32_fma_dispatch, fp32_fma_scalar, int8_q4_dot_dispatch,
@@ -829,6 +829,18 @@ fn gpu_pci_and_vk_ordinal_matching_disambiguates_linux_multi_gpu_and_rejects_sof
     );
     assert_eq!(
         select_matching_adapter_index(&missing_pci, &pci_candidates),
+        None
+    );
+
+    // Explicit `vk:` ordinal mismatch MUST return None rather than cross-matching ordinal 0.
+    let missing_vk = make_linux_target("vk:9:10de:2684", 0x10DE, 0x2684, "NVIDIA GeForce RTX 4090");
+    assert_eq!(
+        select_matching_adapter_index(&missing_vk, &vk_candidates),
+        None
+    );
+    let wrong_vk = make_linux_target("vk:1:10de:2684", 0x10DE, 0x2684, "NVIDIA GeForce RTX 4090");
+    assert_eq!(
+        select_matching_adapter_index(&wrong_vk, &vk_candidates),
         None
     );
 }

@@ -74,7 +74,10 @@ struct VulkanHeapTelemetry {
     vk_usage: Option<u64>,
 }
 
-fn query_vulkan_memory_telemetry(adapter: &wgpu::Adapter) -> VulkanHeapTelemetry {
+fn query_vulkan_memory_telemetry(
+    adapter: &wgpu::Adapter,
+    device_type: wgpu::DeviceType,
+) -> VulkanHeapTelemetry {
     // SAFETY: `as_hal::<Vulkan>()` acquires an internal read lock on the Vulkan HAL adapter
     // without transferring ownership; all queried `ash` calls are read-only physical-device queries.
     let Some(hal_adapter) = (unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }) else {
@@ -96,43 +99,54 @@ fn query_vulkan_memory_telemetry(adapter: &wgpu::Adapter) -> VulkanHeapTelemetry
     let heap_count = (mem_props.memory_heap_count as usize).min(vk::MAX_MEMORY_HEAPS);
     let type_count = (mem_props.memory_type_count as usize).min(vk::MAX_MEMORY_TYPES);
 
-    // G1: Prefer DEVICE_LOCAL heaps backing non-HOST_VISIBLE memory types so a 256 MiB PCIe BAR
-    // aperture heap is never double-counted alongside dedicated VRAM on non-ReBAR discrete GPUs.
-    let mut non_host_visible_device_local = [false; vk::MAX_MEMORY_HEAPS];
-    for mem_type in &mem_props.memory_types[..type_count] {
-        let heap_idx = mem_type.heap_index as usize;
-        if heap_idx < heap_count
-            && mem_props.memory_heaps[heap_idx]
-                .flags
-                .contains(vk::MemoryHeapFlags::DEVICE_LOCAL)
-            && mem_type
-                .property_flags
-                .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
-            && !mem_type
-                .property_flags
-                .contains(vk::MemoryPropertyFlags::HOST_VISIBLE)
-        {
-            non_host_visible_device_local[heap_idx] = true;
-        }
-    }
-
+    // G1: On discrete GPUs, prefer DEVICE_LOCAL heaps backing non-HOST_VISIBLE memory types so a
+    // 256 MiB PCIe BAR aperture heap is never double-counted alongside dedicated VRAM on non-ReBAR
+    // setups. On integrated/UMA GPUs, keep every DEVICE_LOCAL heap so a small BIOS carve-out never
+    // hides a larger shared DEVICE_LOCAL | HOST_VISIBLE system-memory heap.
     let mut selected_heaps = [false; vk::MAX_MEMORY_HEAPS];
-    if non_host_visible_device_local[..heap_count]
-        .iter()
-        .any(|&v| v)
-    {
-        selected_heaps[..heap_count].copy_from_slice(&non_host_visible_device_local[..heap_count]);
-    } else if let Some((best_idx, _)) = mem_props.memory_heaps[..heap_count]
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
-        .max_by_key(|(_, h)| h.size)
-    {
-        selected_heaps[best_idx] = true;
+    if device_type == wgpu::DeviceType::IntegratedGpu {
+        for (idx, heap) in mem_props.memory_heaps[..heap_count].iter().enumerate() {
+            if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
+                selected_heaps[idx] = true;
+            }
+        }
+    } else {
+        let mut non_host_visible_device_local = [false; vk::MAX_MEMORY_HEAPS];
+        for mem_type in &mem_props.memory_types[..type_count] {
+            let heap_idx = mem_type.heap_index as usize;
+            if heap_idx < heap_count
+                && mem_props.memory_heaps[heap_idx]
+                    .flags
+                    .contains(vk::MemoryHeapFlags::DEVICE_LOCAL)
+                && mem_type
+                    .property_flags
+                    .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+                && !mem_type
+                    .property_flags
+                    .contains(vk::MemoryPropertyFlags::HOST_VISIBLE)
+            {
+                non_host_visible_device_local[heap_idx] = true;
+            }
+        }
+        if non_host_visible_device_local[..heap_count]
+            .iter()
+            .any(|&v| v)
+        {
+            selected_heaps[..heap_count]
+                .copy_from_slice(&non_host_visible_device_local[..heap_count]);
+        } else if let Some((best_idx, _)) = mem_props.memory_heaps[..heap_count]
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+            .max_by_key(|(_, h)| h.size)
+        {
+            selected_heaps[best_idx] = true;
+        }
     }
 
     let mut device_local_bytes: u64 = 0;
     let mut host_heap_bytes: u64 = 0;
+    let mut has_non_device_local_host = false;
     for (heap, &is_selected) in mem_props.memory_heaps[..heap_count]
         .iter()
         .zip(&selected_heaps[..heap_count])
@@ -141,6 +155,22 @@ fn query_vulkan_memory_telemetry(adapter: &wgpu::Adapter) -> VulkanHeapTelemetry
             device_local_bytes = device_local_bytes.saturating_add(heap.size);
         } else if !heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
             host_heap_bytes = host_heap_bytes.saturating_add(heap.size);
+            has_non_device_local_host = true;
+        }
+    }
+    if device_type == wgpu::DeviceType::IntegratedGpu && !has_non_device_local_host {
+        // When an APU marks its shared system-memory heap DEVICE_LOCAL | HOST_VISIBLE with no
+        // separate non-DEVICE_LOCAL host heap, count those host-visible bytes as shared host pool.
+        for mem_type in &mem_props.memory_types[..type_count] {
+            let heap_idx = mem_type.heap_index as usize;
+            if heap_idx < heap_count
+                && mem_type
+                    .property_flags
+                    .contains(vk::MemoryPropertyFlags::HOST_VISIBLE)
+                && mem_props.memory_heaps[heap_idx].size > host_heap_bytes
+            {
+                host_heap_bytes = mem_props.memory_heaps[heap_idx].size;
+            }
         }
     }
 
@@ -242,7 +272,7 @@ fn probe_gpu_adapters_inner() -> Vec<GpuAdapterInfo> {
             continue;
         }
 
-        let mem = query_vulkan_memory_telemetry(adapter);
+        let mem = query_vulkan_memory_telemetry(adapter, info.device_type);
         let sysfs = pci_bus_id
             .as_deref()
             .and_then(|pci| read_sysfs_gpu_mem(pci, Path::new("/")));
@@ -251,7 +281,7 @@ fn probe_gpu_adapters_inner() -> Vec<GpuAdapterInfo> {
             wgpu::DeviceType::IntegratedGpu => GpuMemoryArchitecture::UnifiedUma,
             wgpu::DeviceType::DiscreteGpu => GpuMemoryArchitecture::Discrete,
             wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Other => {
-                if mem.device_local_bytes > 0
+                if mem.device_local_bytes > TWO_GIB
                     && (mem.host_heap_bytes == 0 || mem.device_local_bytes != mem.host_heap_bytes)
                 {
                     GpuMemoryArchitecture::Discrete

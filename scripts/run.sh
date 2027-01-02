@@ -38,7 +38,7 @@ Runner options:
 
 Environment variables:
   WHICH_MODEL_AI_VARIANT    auto (default) | musl | cpu | vulkan
-  WHICH_MODEL_AI_ARGS       Default CLI flags passed to which-model-ai when no trailing args are given.
+  WHICH_MODEL_AI_ARGS       Default binary CLI flags passed to which-model-ai when no trailing args are given (use WHICH_MODEL_AI_VARIANT to choose musl/vulkan).
 EOF
 }
 
@@ -226,9 +226,9 @@ download_file() {
     url="$1"
     dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$dest" || die "Failed to download ${url} with curl."
+        curl -fsSL --proto '=https' --tlsv1.2 "$url" -o "$dest" || die "Failed to download ${url} with curl."
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$dest" "$url" || die "Failed to download ${url} with wget."
+        wget --https-only --secure-protocol=TLSv1_2 -qO "$dest" "$url" || die "Failed to download ${url} with wget."
     else
         die "Neither curl nor wget is installed; cannot download release artifacts."
     fi

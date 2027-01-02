@@ -1004,8 +1004,8 @@ impl ModelEvaluation {
 }
 
 /// Evaluates a concrete [`ModelSpec`] on a benchmarked machine, selecting the optimal valid
-/// placement (`PureVram`, `UnifiedUmaGpu`, `HybridLayerSplit`, `PureCpuRam`, or `DoesNotFit`)
-/// while strictly avoiding UMA double-counting and flagging Windows WDDM VRAM spill risk.
+/// placement (`PureVram`, `UnifiedUmaGpu`, `HybridLayerSplit`, `HybridMoeOffload`, `PureCpuRam`, or `DoesNotFit`)
+/// while strictly avoiding UMA double-counting and flagging discrete VRAM overflow / WDDM spill risk.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_model(

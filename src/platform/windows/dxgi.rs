@@ -33,18 +33,7 @@ pub fn format_luid_id(luid: (i32, u32)) -> String {
     format!("luid:{:08x}:{:08x}", luid.0 as u32, luid.1)
 }
 
-/// Parses a canonical `"luid:HHHHHHHH:LLLLLLLL"` adapter ID back into `(HighPart, LowPart)`.
-#[must_use]
-pub fn parse_luid_id(id: &str) -> Option<(i32, u32)> {
-    let rest = id.strip_prefix("luid:")?;
-    let (hi_hex, lo_hex) = rest.split_once(':')?;
-    if hi_hex.len() != 8 || lo_hex.len() != 8 {
-        return None;
-    }
-    let hi = u32::from_str_radix(hi_hex, 16).ok()? as i32;
-    let lo = u32::from_str_radix(lo_hex, 16).ok()?;
-    Some((hi, lo))
-}
+pub use crate::platform::parse_luid_id;
 
 /// Decodes a NUL-terminated UTF-16 `DXGI_ADAPTER_DESC1::Description` array into a trimmed `String`.
 #[must_use]

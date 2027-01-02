@@ -169,7 +169,7 @@ where
     // Run warmup -> burst INT8 -> burst/sustained FP32 inside a single pinned thread pool so
     // core clocks and affinity remain continuous throughout the entire measurement window.
     // Every worker records `(t_start, t_end)` around each pass so pass durations equal true
-    // wall-clock `max_end - min_start`, immune to Windows barrier wake-skew.
+    // wall-clock `max_end - min_start`, immune to OS barrier wake-skew.
     let (all_int8_spans, all_fp32_spans) = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(thread_count);
         let warmup_chunk_iters = (fp32_iters_per_sample / 4).max(256);

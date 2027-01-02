@@ -3,8 +3,8 @@
 //! Design rules:
 //! - Zero emojis, zero ASCII art banners, zero marketing fluff.
 //! - Enables Windows Virtual Terminal processing (`ENABLE_VIRTUAL_TERMINAL_PROCESSING`) ONLY
-//!   when `stdout` is an interactive TTY; disables ANSI completely when `--no-color` is passed,
-//!   `NO_COLOR` is set in the environment, or `stdout` is redirected/piped.
+//!   when `stdout` is an interactive TTY (no-op returning `true` on non-Windows TTYs); disables
+//!   ANSI completely when `--no-color` is passed, `NO_COLOR` is non-empty, or `stdout` is piped.
 
 use crate::cli::{CliOptions, DeviceSelection};
 use crate::engine::lpr::{
@@ -39,7 +39,8 @@ pub(crate) const CURATED_ANCHOR_REPOS: &[&str] = &[
     "meta-llama/Llama-3.3-70B-Instruct",
 ];
 
-/// Enables Windows console Virtual Terminal escape processing if and only if stdout is a TTY.
+/// Enables Windows console Virtual Terminal escape processing if and only if stdout is a TTY
+/// (returns `true` immediately on non-Windows TTYs).
 ///
 /// Returns `true` when stdout is a TTY capable of ANSI escape sequences, and `false` whenever
 /// stdout is redirected/piped or VT mode could not be enabled (never panics).
@@ -179,7 +180,7 @@ fn select_curated_models_with_omitted(models: &[EvaluatedModel]) -> (Vec<&Evalua
     }
 
     // Ensure up to 2 Hybrid (-ngl / -ncmoe) models are always visible when present so offload
-    // advice and WDDM spill warnings are never hidden in default output.
+    // advice and VRAM spill warnings are never hidden in default output.
     let is_hybrid = |p: ExecutionPlacement| {
         matches!(
             p,
@@ -372,7 +373,7 @@ pub fn render_terminal_report(
         );
     }
 
-    // Explicit WDDM spill warning whenever any displayed model uses Hybrid (-ngl K / -ncmoe K)
+    // Explicit VRAM / WDDM spill warning whenever any displayed model uses Hybrid (-ngl K / -ncmoe K)
     if let Some(sample_hybrid) = visible_models.iter().find(|m| {
         m.evaluation.wddm_spill.at_risk
             && matches!(

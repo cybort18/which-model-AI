@@ -160,7 +160,8 @@ try {
     $ArgList = @(Split-CliArguments -CommandLine $EffectiveArgsText)
     New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
 
-    $MatchNames = @($AssetName)
+    $BaseUrl = "https://github.com/$RepoSlug/releases/latest/download"
+    $LocalLeaf = $null
     $UsingLocal = (-not [string]::IsNullOrWhiteSpace($LocalBinary)) -or (-not [string]::IsNullOrWhiteSpace($LocalChecksums))
 
     if ($UsingLocal) {
@@ -177,35 +178,20 @@ try {
         Copy-Item -LiteralPath $LocalBinary -Destination $ExePath -Force
         Copy-Item -LiteralPath $LocalChecksums -Destination $ChecksumsPath -Force
         $LocalLeaf = [System.IO.Path]::GetFileName($LocalBinary)
-        if ($LocalLeaf -and ($MatchNames -notcontains $LocalLeaf)) {
-            $MatchNames += $LocalLeaf
-        }
         Write-Host "[Fetch] Loaded local binary and checksums into temporary staging directory."
     } else {
-        $ReleaseApiUrl = "https://api.github.com/repos/$RepoSlug/releases/latest"
         $Headers = @{
             'User-Agent' = 'which-model-ai-runner'
-            'Accept'     = 'application/vnd.github+json'
         }
-        Write-Host "[Fetch] Querying latest release from $RepoSlug..."
-        $Release = Invoke-RestMethod -Uri $ReleaseApiUrl -Headers $Headers -Method Get
-
-        $BinAsset = $Release.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
-        $SumAsset = $Release.assets | Where-Object { $_.name -eq $ChecksumsName } | Select-Object -First 1
-        if (-not $BinAsset -or -not $BinAsset.browser_download_url) {
-            throw "Release asset '$AssetName' not found in latest release of $RepoSlug."
-        }
-        if (-not $SumAsset -or -not $SumAsset.browser_download_url) {
-            throw "Checksum manifest '$ChecksumsName' not found in latest release of $RepoSlug. Refusing unverified execution."
-        }
-
-        Write-Host "[Fetch] Downloading $AssetName and $ChecksumsName..."
-        Invoke-WebRequest -Uri $SumAsset.browser_download_url -OutFile $ChecksumsPath -Headers $Headers -UseBasicParsing
-        Invoke-WebRequest -Uri $BinAsset.browser_download_url -OutFile $ExePath -Headers $Headers -UseBasicParsing
+        Write-Host "[Fetch] Downloading $AssetName and $ChecksumsName from latest release of $RepoSlug..."
+        Invoke-WebRequest -Uri "$BaseUrl/$ChecksumsName" -OutFile $ChecksumsPath -Headers $Headers -UseBasicParsing
+        Invoke-WebRequest -Uri "$BaseUrl/$AssetName" -OutFile $ExePath -Headers $Headers -UseBasicParsing
     }
 
     # Parse expected SHA-256 digest for the target executable from SHA256SUMS.txt.
-    $ExpectedHash = $null
+    # In local mode, prefer the exact local filename entry before falling back to $AssetName.
+    $LocalHash = $null
+    $AssetHash = $null
     $Lines = Get-Content -LiteralPath $ChecksumsPath -ErrorAction Stop
     foreach ($Line in $Lines) {
         $Trimmed = $Line.Trim().TrimStart([char]0xFEFF)
@@ -215,12 +201,15 @@ try {
         if ($Trimmed -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
             $CandidateHash = $Matches[1].ToLowerInvariant()
             $CandidateFile = [System.IO.Path]::GetFileName($Matches[2].Trim())
-            if ($MatchNames -contains $CandidateFile) {
-                $ExpectedHash = $CandidateHash
-                break
+            if ($LocalLeaf -and $CandidateFile -eq $LocalLeaf -and -not $LocalHash) {
+                $LocalHash = $CandidateHash
+            }
+            if ($CandidateFile -eq $AssetName -and -not $AssetHash) {
+                $AssetHash = $CandidateHash
             }
         }
     }
+    $ExpectedHash = if ($LocalHash) { $LocalHash } else { $AssetHash }
 
     if (-not $ExpectedHash) {
         throw "No matching SHA-256 entry for '$AssetName' found in $ChecksumsName. Refusing to execute."

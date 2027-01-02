@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_REGISTRY_BYTES = 50 * 1024
-USER_AGENT = "which-model-ai-sync/0.2"
+USER_AGENT = "which-model-ai-sync/0.3"
 EXIT_TRANSIENT_NETWORK = 3
 RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
 
@@ -289,7 +289,7 @@ def fetch_entry_from_hf(
 
     updated = dict(entry)
 
-    # Parameter count from HF safetensors.total (skip overwriting Gemma 3 text-only overrides).
+    # Parameter count from HF safetensors.total (skip overwriting TEXT_ONLY_PARAM_REPOS overrides).
     st_total = (api_meta.get("safetensors") or {}).get("total")
     if isinstance(st_total, (int, float)) and st_total > 0 and repo_id not in TEXT_ONLY_PARAM_REPOS:
         remote_b = round(float(st_total) / 1e9, 3)

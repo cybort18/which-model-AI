@@ -6,10 +6,10 @@
 //! - Cache-busting `vec4<f32>` STREAM Triad VRAM/UMA bandwidth benchmark (`16 MiB`–`256 MiB`,
 //!   targeting `>= 192 MiB` on dGPUs to bypass 64–72 MiB L2/Infinity Cache while clamping safely
 //!   within local VRAM budget, hardware storage limits, and UMA free host RAM).
-//! - Register-tiled FP32 `mad` compute benchmark (seeded from packed Q4 `u32` nibbles outside
-//!   the timed loop to defeat constant-folding) with adaptive
-//!   pilot calibration keeping every `queue.submit()` chunk `< 50 ms` (well below Windows WDDM's
-//!   2-second `TdrDelay`), plus warmup (`P8 -> P0`) and burst-vs-sustained thermal `tau`.
+//! - Register-tiled FP32 FMA (`mad`) compute benchmark (seeded from packed Q4 `u32` nibbles
+//!   outside the timed loop to defeat constant-folding) with adaptive pilot calibration keeping
+//!   every `queue.submit()` chunk `< 50 ms` (well below Windows WDDM's 2-second `TdrDelay` and
+//!   GPU driver watchdog limits), plus warmup (`P8 -> P0`) and burst-vs-sustained thermal `tau`.
 //! - PCIe H2D / D2H staging-buffer transfer probe on `Discrete` GPUs (skipped cleanly on `UnifiedUma`).
 //! - Full panic containment (`catch_unwind`) + `wgpu` error-scope handling so broken drivers or
 //!   headless/CPU-only environments degrade cleanly to CPU-only mode.
@@ -18,7 +18,7 @@ use super::median;
 use crate::bench::cpu_compute::compute_thermal_tau;
 use crate::platform::{
     DECIMAL_GIGA, GpuAdapterInfo, GpuBenchConfig, GpuBenchmarkResult, GpuMemoryArchitecture,
-    PlatformError,
+    PlatformError, parse_luid_id,
 };
 use bytemuck::{Pod, Zeroable};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -71,18 +71,6 @@ struct ComputeParams {
     q4_mask: u32,
     _pad0: u32,
     _pad1: u32,
-}
-
-/// Parses a canonical `"luid:HHHHHHHH:LLLLLLLL"` adapter ID back into `(HighPart, LowPart)`.
-fn parse_luid_id(id: &str) -> Option<(i32, u32)> {
-    let rest = id.strip_prefix("luid:")?;
-    let (hi_hex, lo_hex) = rest.split_once(':')?;
-    if hi_hex.len() != 8 || lo_hex.len() != 8 {
-        return None;
-    }
-    let hi = u32::from_str_radix(hi_hex, 16).ok()? as i32;
-    let lo = u32::from_str_radix(lo_hex, 16).ok()?;
-    Some((hi, lo))
 }
 
 /// Parses `"vk:<ordinal>:<vendor>:<device>"` into `(ordinal, vendor_id, device_id)`.
@@ -171,7 +159,8 @@ pub fn select_matching_adapter_index(
         return Some(idx);
     }
 
-    if let Some((ord, vk_vendor, vk_device)) = parse_vk_ordinal_id(&target.id)
+    let target_vk_ord = parse_vk_ordinal_id(&target.id);
+    if let Some((ord, vk_vendor, vk_device)) = target_vk_ord
         && vk_vendor == target.vendor_id
         && vk_device == target.device_id
         && let Some((idx, _)) = candidates
@@ -189,6 +178,7 @@ pub fn select_matching_adapter_index(
         !c.is_software_or_cpu
             && (target_luid.is_none() || c.luid.is_none())
             && (target_pci.is_none() || c.pci_bus_id.is_none())
+            && target_vk_ord.is_none()
             && c.vendor_id == target.vendor_id
             && c.device_id == target.device_id
             && c.name.trim().to_ascii_lowercase() == want_name
@@ -200,6 +190,7 @@ pub fn select_matching_adapter_index(
         if !c.is_software_or_cpu
             && (target_luid.is_none() || c.luid.is_none())
             && (target_pci.is_none() || c.pci_bus_id.is_none())
+            && target_vk_ord.is_none()
             && c.vendor_id == target.vendor_id
             && c.device_id == target.device_id
         {
@@ -249,7 +240,7 @@ pub fn compute_pcie_transfer_bytes(
 /// - Strictly clamped `<= min(25% of local_budget, max_storage_binding_bytes, max_buffer_bytes, 256 MiB)`.
 /// - On [`GpuMemoryArchitecture::UnifiedUma`] when `host_avail_phys_bytes` is known, additionally
 ///   keeps the 3-buffer working set `<= 25%` of free host RAM (`buf <= host_avail / 12`) to
-///   prevent Windows pagefile thrashing when the laptop is under memory pressure.
+///   prevent OS swap/pagefile thrashing under memory pressure.
 /// - Enforces a `16 MiB` floor whenever hardware limits and `local_budget >= 64 MiB` permit.
 pub fn compute_gpu_bandwidth_buffer_bytes(
     target_bytes: u64,
@@ -1041,7 +1032,7 @@ fn run_compute_bench(
         submit_and_wait(device, queue, enc.finish())
     };
 
-    // Adaptive TDR-safe pilot calibration: start tiny (`8` iters = 0.54 GFLOPs -> < 1 ms on Vega 6)
+    // Adaptive watchdog-safe pilot calibration: start tiny (`8` iters = 0.54 GFLOPs -> < 1 ms on Vega 6)
     // and scale cleanly so every chunk targets `<= 45 ms` (strictly < 50 ms << 2000 ms WDDM TDR).
     let mut pilot_iters: u32 = 8;
     let mut chunk_iters: u32 = pilot_iters;

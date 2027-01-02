@@ -80,10 +80,13 @@ When modifying `src/`, `build.rs`, or `Cargo.toml`, also verify the release buil
   "{0} bytes" -f $exe.Length
   $exe.VersionInfo | Select-Object ProductName, FileVersion, ProductVersion, OriginalFilename, FileDescription
   ```
-- On Linux, verify both the GPU-enabled `gnu` binary and static `musl` CPU-only binary build cleanly:
+- On Linux, verify both the GPU-enabled `gnu` binary and static `musl` CPU-only binary build cleanly, stay under 8 MB, and match expected dynamic linking:
   ```sh
   RUSTFLAGS="-D warnings" cargo build --release --locked --target x86_64-unknown-linux-gnu
   RUSTFLAGS="-D warnings" cargo build --release --locked --no-default-features --target x86_64-unknown-linux-musl
+  stat -c '%s %n' target/x86_64-unknown-linux-gnu/release/which-model-ai target/x86_64-unknown-linux-musl/release/which-model-ai
+  ldd target/x86_64-unknown-linux-gnu/release/which-model-ai
+  file target/x86_64-unknown-linux-musl/release/which-model-ai
   ```
 
 ## Engineering Standards
@@ -97,7 +100,7 @@ When modifying `src/`, `build.rs`, or `Cargo.toml`, also verify the release buil
 
 1. Confirm the model's exact Hugging Face repository ID, `config.json` hyperparameters (`num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, explicit `head_dim` if present, `vocab_size`, `tie_word_embeddings`), and any non-standard attention details (sliding window `ISWA`, `MLA`, or sparse MoE active parameters).
 2. For multimodal checkpoints whose `safetensors.total` includes a vision tower (such as Gemma 3), store the text-only LLM parameter count matching text GGUF files.
-3. Update `data/models.json` and run:
+3. Update `data/models.json` and run (`python3` on Linux):
    ```powershell
    python -B scripts/sync_models.py --check
    cargo test --locked
@@ -110,14 +113,19 @@ Real-world paired benchmarks help calibrate `eta_bw`, `eta_comp_cpu_int8`, and `
 
 1. Run `which-model-ai`:
    ```powershell
+   # Windows (PowerShell):
    .\target\release\which-model-ai.exe --standard --json > host_which.json
    ```
+   ```sh
+   # Linux (sh/bash):
+   ./target/release/which-model-ai --standard --json > host_which.json
+   ```
 2. Run `llama-bench -o json` on the same machine with matching context and quantization. For **pure CPU** (`-ngl 0`) runs on GPU-enabled `llama.cpp` builds, always pass `-nopo 1 -dev none` to prevent silent GPU `op_offload` during prompt prefill (`ggml-org/llama.cpp#32368`):
-   ```powershell
+   ```sh
    llama-bench -m model-Q4_K_M.gguf -ngl 0 -nopo 1 -dev none -p 512,1024 -n 128 -o json > host_bench.json
    ```
-3. Run the calibration harness (handles PowerShell 5.1 UTF-16LE/BOM JSON output cleanly):
-   ```powershell
+3. Run the calibration harness (`python3` on Linux; handles PowerShell 5.1 UTF-16LE/BOM JSON output cleanly on Windows):
+   ```sh
    python -B tools/calibrate/calibrate.py --which-json host_which.json --llama-bench-json host_bench.json
    ```
 4. Submit the results using the **Hardware Calibration Report** issue template.

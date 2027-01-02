@@ -40,7 +40,7 @@ body:
     id: environment
     attributes:
       label: OS, Driver, and llama.cpp Build
-      placeholder: "Windows 11 26100 | NVIDIA 566.xx | llama-bench bXXXX"
+      placeholder: "Windows 11 26100 | NVIDIA 566.xx | llama-bench bXXXX (or Linux 6.8 | Mesa/NVIDIA)"
     validations:
       required: true
 
@@ -56,7 +56,7 @@ body:
     id: which_json
     attributes:
       label: which-model-ai --standard --json Output
-      description: Paste JSON output from `which-model-ai.exe --standard --json`.
+      description: Paste JSON output from `which-model-ai --standard --json` (`.exe` on Windows).
       render: json
     validations:
       required: true
@@ -74,7 +74,7 @@ body:
     id: calibrate_summary
     attributes:
       label: tools/calibrate/calibrate.py Output (Optional)
-      description: Paste output if you ran `python tools/calibrate/calibrate.py`.
+      description: Paste output if you ran `python tools/calibrate/calibrate.py` (`python3` on Linux).
       render: text
     validations:
       required: false

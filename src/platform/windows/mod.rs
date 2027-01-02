@@ -1,11 +1,12 @@
 //! Windows (`x86_64-pc-windows-msvc`) hardware discovery and backend implementation.
 //!
-//! - M2: Win32 CPU topology/L3/P-core probe (`GetLogicalProcessorInformationEx`),
-//!   RAM probe (`GlobalMemoryStatusEx`), `__cpuid` brand/SIMD detection, and P-core
-//!   thread affinity pinning (`SetThreadGroupAffinity`).
-//! - M3: DXGI 1.4/1.6 GPU enumeration + DX12 `wgpu` compute micro-benchmarks.
+//! - Win32 CPU topology/L3/P-core probe (`GetLogicalProcessorInformationEx`), RAM probe
+//!   (`GlobalMemoryStatusEx`), shared x86 CPUID brand/SIMD detection, and P-core thread affinity
+//!   pinning (`SetThreadGroupAffinity`).
+//! - DXGI 1.4/1.6 GPU enumeration + DX12 `wgpu` compute micro-benchmarks (behind `gpu` feature).
 
 pub mod cpu_ram;
+#[cfg(feature = "gpu")]
 pub mod dxgi;
 
 use crate::bench::benchmark_cpu_with_pinner;

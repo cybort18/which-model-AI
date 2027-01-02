@@ -2,7 +2,7 @@
 
 `calibrate.py` pairs `which-model-ai --json` predictions against empirical `llama-bench -o json` measurements on the same machine, computing decode and prefill **Mean Absolute Percentage Error (MAPE)** and recommended `eta_bw` and `eta_comp` / `k_comp` adjustments.
 
-Uses Python 3 standard library modules only (zero third-party dependencies).
+Uses Python 3 standard library modules only (zero third-party dependencies). Examples below use Windows PowerShell syntax; on Linux, substitute `./target/release/which-model-ai`, `llama-bench`, and `python3`.
 
 ## Important Pure-CPU Measurement Rule (`llama.cpp#32368`)
 

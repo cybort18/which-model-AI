@@ -3,7 +3,7 @@
 //! - Exact STREAM Triad (`a[i] = b[i] + q * c[i]`): `3 * sizeof(f64) = 24` bytes/element.
 //! - Cache-bypass working set sizing (`>= max(4 * L3, 32 MiB)` per array), strictly capped at
 //!   `<= min(25% of avail_phys, 2048 MiB)` total working set (`>= 16 MiB` floor) so large-L3
-//!   X3D CPUs bypass L3 when RAM permits without triggering Windows pagefile thrashing.
+//!   X3D CPUs bypass L3 when RAM permits without triggering OS swap/pagefile thrashing.
 //! - Multi-threaded over physical P-cores via `std::thread::scope` + `std::sync::Barrier` with
 //!   parallel first-touch initialization and `std::hint::black_box` elision guards.
 //! - Also reports a diagnostic read-only streaming bandwidth metric alongside Triad.
@@ -205,7 +205,7 @@ where
                 let mut local_triad_spans = Vec::with_capacity(iters);
                 // Iteration 0 = warmup (discarded per McCalpin stream.c v5.10).
                 // Record `(t_start, t_end)` on EVERY worker so the pass duration is true
-                // wall-clock `max_end - min_start`, immune to Windows barrier wake-skew.
+                // wall-clock `max_end - min_start`, immune to OS barrier wake-skew.
                 for pass in 0..=iters {
                     barrier.wait();
                     let t_start = Instant::now();

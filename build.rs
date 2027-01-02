@@ -64,7 +64,7 @@ fn main() {
         env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| format!("{major}.{minor}.{patch}"));
     let file_version = format!("{major}.{minor}.{patch}.0");
     let description = env::var("CARGO_PKG_DESCRIPTION").unwrap_or_else(|_| {
-        "Hardware-grounded local LLM estimator and LPR v1.0 benchmark CLI".to_owned()
+        "Hardware-grounded local LLM estimator and LPR v1.0 roofline benchmark CLI".to_owned()
     });
     let repository = env::var("CARGO_PKG_REPOSITORY")
         .unwrap_or_else(|_| "https://github.com/cybort18/which-model-AI".to_owned());

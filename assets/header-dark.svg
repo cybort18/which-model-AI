@@ -31,7 +31,7 @@
   <!-- Wordmark and technical subtitle -->
   <text x="192" y="88" fill="#F0F6FC" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.2">which-model-ai</text>
 
-  <text x="194" y="122" fill="#8B949E" font-family="'Cascadia Mono', 'Consolas', 'SFMono-Regular', ui-monospace, monospace" font-size="16" font-weight="400" letter-spacing="0.2">Live Roofline LLM estimator  ·  Windows 10/11 x86_64  ·  Zero bloat</text>
+  <text x="194" y="121" fill="#8B949E" font-family="'Cascadia Mono', 'Consolas', 'SFMono-Regular', ui-monospace, monospace" font-size="14.5" font-weight="400" letter-spacing="0">Live Roofline LLM estimator · Windows 10/11 &amp; Linux x86_64 · Zero bloat</text>
 
   <!-- Subtle bottom rule -->
   <line x1="56" y1="164" x2="824" y2="164" stroke="#30363D" stroke-width="1"/>

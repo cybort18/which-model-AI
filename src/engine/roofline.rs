@@ -1373,7 +1373,7 @@ pub fn estimate_prefill_moe_offload(
 }
 
 /// Computes maximum safe `-ngl` layer count (`0..=L+1`) that fits strictly inside discrete GPU
-/// local VRAM without spilling into Windows WDDM Shared GPU Memory.
+/// local VRAM without overflowing into host RAM (e.g., Windows WDDM Shared GPU Memory).
 ///
 /// Per `src/llama-model.cpp` (`i_gpu_start = max(L + 1 - ngl, 0)`), total offloadable units equal
 /// `L + 1` (`L` transformer layers + `output.weight`).
@@ -1404,7 +1404,7 @@ pub fn max_safe_gpu_layers(
     layers.min(total_units.saturating_sub(1))
 }
 
-/// Windows WDDM Shared-GPU-Memory spill risk assessment (`docs/research_models_and_math.md` §4.3 Regime B).
+/// Discrete-GPU VRAM overflow / Windows WDDM Shared-GPU-Memory spill risk assessment (`docs/research_models_and_math.md` §4.3 Regime B).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WddmSpillAssessment {
     /// True when full GPU offload (`-ngl 99`) would exceed discrete local VRAM (`LOCAL.Budget`).
@@ -1437,8 +1437,8 @@ impl WddmSpillAssessment {
     }
 }
 
-/// Evaluates whether attempting full GPU offload on a discrete GPU triggers Windows WDDM
-/// Shared-GPU-Memory PCIe thrashing, and estimates the resulting Regime B decode cliff.
+/// Evaluates whether attempting full GPU offload on a discrete GPU exceeds local VRAM (risking
+/// OOM or Windows WDDM Shared-GPU-Memory PCIe thrashing) and estimates the Regime B decode cliff.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn assess_wddm_spill_risk(
@@ -1456,7 +1456,7 @@ pub fn assess_wddm_spill_risk(
 ) -> WddmSpillAssessment {
     let max_ngl = max_safe_gpu_layers(model, gpu_req, gpu_usable_vram_bytes);
 
-    // UMA APUs share System RAM natively; WDDM PCIe spill only applies to Discrete GPUs.
+    // UMA APUs share System RAM natively; discrete VRAM spill only applies to Discrete GPUs.
     if gpu_memory_arch != GpuMemoryArchitecture::Discrete
         || gpu_req.total_required_bytes <= gpu_usable_vram_bytes
         || gpu_req.total_required_bytes == 0

@@ -32,6 +32,9 @@ jobs:
       - name: Run clippy lints (warnings denied)
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Verify Windows CPU-only check (--no-default-features)
+        run: cargo check --no-default-features --locked
+
       - name: Run unit tests (warnings denied)
         shell: pwsh
         run: |
@@ -160,6 +163,12 @@ jobs:
 
           gnu_bin="target/x86_64-unknown-linux-gnu/release/which-model-ai"
           musl_bin="target/x86_64-unknown-linux-musl/release/which-model-ai"
+
+          for bin in "$gnu_bin" "$musl_bin"; do
+            size_bytes=$(stat -c%s "$bin")
+            echo "$bin size: $size_bytes bytes"
+            test "$size_bytes" -lt 8000000
+          done
 
           ldd_out=$(ldd "$musl_bin" 2>&1 || true)
           echo "musl ldd output: $ldd_out"

@@ -353,7 +353,8 @@ fn apply_cgroup_memory_limits(
         && cg_v2_root.join("cgroup.controllers").is_file()
     {
         let (leaf_dir, ancestors) = collect_cgroup_ancestors(&cg_v2_root, v2_rel)?;
-        let mut tightest: Option<(u64, PathBuf)> = None;
+        let mut min_limit: Option<u64> = None;
+        let mut min_avail: Option<u64> = None;
         for dir in ancestors {
             let Ok(raw_max) = fs::read_to_string(dir.join("memory.max")) else {
                 continue;
@@ -365,18 +366,14 @@ fn apply_cgroup_memory_limits(
             let Ok(limit) = trimmed.parse::<u64>() else {
                 continue;
             };
-            if tightest.as_ref().is_none_or(|(best, _)| limit <= *best) {
-                tightest = Some((limit, dir));
+            if limit >= host.total_phys_bytes {
+                continue;
             }
-        }
-
-        if let Some((cg_limit, limit_dir)) = tightest
-            && cg_limit < host.total_phys_bytes
-        {
-            let current = read_u64_file(&limit_dir.join("memory.current"))
+            min_limit = Some(min_limit.map_or(limit, |b| b.min(limit)));
+            let current = read_u64_file(&dir.join("memory.current"))
                 .or_else(|| read_u64_file(&leaf_dir.join("memory.current")))
                 .unwrap_or(0);
-            let stat_raw = fs::read_to_string(limit_dir.join("memory.stat"))
+            let stat_raw = fs::read_to_string(dir.join("memory.stat"))
                 .ok()
                 .or_else(|| fs::read_to_string(leaf_dir.join("memory.stat")).ok());
             let inactive_file = stat_raw
@@ -384,10 +381,15 @@ fn apply_cgroup_memory_limits(
                 .and_then(|s| parse_stat_key(s, "inactive_file"))
                 .unwrap_or(0);
             let cg_used = current.saturating_sub(inactive_file);
+            let headroom = limit.saturating_sub(cg_used);
+            min_avail = Some(min_avail.map_or(headroom, |b| b.min(headroom)));
+        }
+
+        if let Some(cg_limit) = min_limit {
             let total_phys_bytes = host.total_phys_bytes.min(cg_limit);
             let avail_phys_bytes = host
                 .avail_phys_bytes
-                .min(total_phys_bytes.saturating_sub(cg_used))
+                .min(min_avail.unwrap_or(total_phys_bytes))
                 .min(total_phys_bytes);
             return Some(MemoryInfo {
                 total_phys_bytes,
@@ -400,7 +402,8 @@ fn apply_cgroup_memory_limits(
     if let Some(ref v1_rel) = cg.v1_memory_path {
         let cg_v1_mem_root = root.join("sys/fs/cgroup/memory");
         let (leaf_dir, ancestors) = collect_cgroup_ancestors(&cg_v1_mem_root, v1_rel)?;
-        let mut tightest: Option<(u64, PathBuf)> = None;
+        let mut min_limit: Option<u64> = None;
+        let mut min_avail: Option<u64> = None;
         for dir in ancestors {
             let Some(limit) = read_u64_file(&dir.join("memory.limit_in_bytes")) else {
                 continue;
@@ -408,18 +411,11 @@ fn apply_cgroup_memory_limits(
             if limit >= host.total_phys_bytes || limit >= CGROUP_V1_UNLIMITED_SENTINEL {
                 continue;
             }
-            if tightest.as_ref().is_none_or(|(best, _)| limit <= *best) {
-                tightest = Some((limit, dir));
-            }
-        }
-
-        if let Some((cg_limit, limit_dir)) = tightest
-            && cg_limit < host.total_phys_bytes
-        {
-            let usage = read_u64_file(&limit_dir.join("memory.usage_in_bytes"))
+            min_limit = Some(min_limit.map_or(limit, |b| b.min(limit)));
+            let usage = read_u64_file(&dir.join("memory.usage_in_bytes"))
                 .or_else(|| read_u64_file(&leaf_dir.join("memory.usage_in_bytes")))
                 .unwrap_or(0);
-            let stat_raw = fs::read_to_string(limit_dir.join("memory.stat"))
+            let stat_raw = fs::read_to_string(dir.join("memory.stat"))
                 .ok()
                 .or_else(|| fs::read_to_string(leaf_dir.join("memory.stat")).ok());
             let inactive_file = stat_raw
@@ -430,10 +426,15 @@ fn apply_cgroup_memory_limits(
                 })
                 .unwrap_or(0);
             let cg_used = usage.saturating_sub(inactive_file);
+            let headroom = limit.saturating_sub(cg_used);
+            min_avail = Some(min_avail.map_or(headroom, |b| b.min(headroom)));
+        }
+
+        if let Some(cg_limit) = min_limit {
             let total_phys_bytes = host.total_phys_bytes.min(cg_limit);
             let avail_phys_bytes = host
                 .avail_phys_bytes
-                .min(total_phys_bytes.saturating_sub(cg_used))
+                .min(min_avail.unwrap_or(total_phys_bytes))
                 .min(total_phys_bytes);
             return Some(MemoryInfo {
                 total_phys_bytes,
@@ -651,6 +652,7 @@ fn resolve_physical_core_primaries(
     let allowed_set: HashSet<u32> = allowed_cpus.iter().copied().collect();
     let mut seen_groups: HashSet<Vec<u32>> = HashSet::new();
     let mut primaries = Vec::new();
+    let mut incomplete = false;
     let cpu_base = root.join("sys/devices/system/cpu");
 
     for &cpu_id in allowed_cpus {
@@ -659,6 +661,7 @@ fn resolve_physical_core_primaries(
             .or_else(|_| fs::read_to_string(topo_dir.join("core_cpus_list")))
             .ok();
         let Some(raw) = siblings_raw else {
+            incomplete = true;
             continue;
         };
         let mut group: Vec<u32> = parse_cpulist(&raw)
@@ -666,6 +669,7 @@ fn resolve_physical_core_primaries(
             .filter(|id| allowed_set.contains(id))
             .collect();
         if group.is_empty() {
+            incomplete = true;
             continue;
         }
         group.sort_unstable();
@@ -675,7 +679,7 @@ fn resolve_physical_core_primaries(
         }
     }
 
-    if !primaries.is_empty() {
+    if !incomplete && !primaries.is_empty() {
         primaries.sort_unstable();
         return primaries;
     }
@@ -754,9 +758,13 @@ fn classify_hybrid_cores(root: &Path, core_primaries: &[u32]) -> (u32, u32, Vec<
         .ok()
         .map(|s| parse_cpulist(&s))
         .unwrap_or_default();
+    let lp_list = fs::read_to_string(root.join("sys/devices/cpu_lowpower/cpus"))
+        .ok()
+        .map(|s| parse_cpulist(&s))
+        .unwrap_or_default();
 
     let physical_cores = (core_primaries.len() as u32).max(1);
-    if !p_list.is_empty() && !e_list.is_empty() {
+    if !p_list.is_empty() && (!e_list.is_empty() || !lp_list.is_empty()) {
         let p_set: HashSet<u32> = p_list.into_iter().collect();
         let p_affinities: Vec<usize> = core_primaries
             .iter()

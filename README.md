@@ -142,7 +142,7 @@ COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
 
 2. **Direct Binary Download or Build From Source:**
 
-   - **Prebuilt Binaries:** From [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest), download `which-model-ai-linux-x86_64` (Vulkan GPU + CPU, requires glibc `>= 2.35` and loads `libvulkan.so.1` via `dlopen` if present, falling back to CPU-only) or `which-model-ai-linux-x86_64-musl` (fully static CPU-only binary with zero runtime shared-library dependencies for any Linux `x86_64` distro, VPS, or container), plus `SHA256SUMS.txt`.
+   - **Prebuilt Binaries:** From [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest), download `which-model-ai-linux-x86_64` (Vulkan GPU + CPU, requires glibc `>= 2.35` and loads `libvulkan.so.1` via `dlopen` if present, falling back to CPU-only) or `which-model-ai-linux-x86_64-musl` (fully static CPU-only binary with zero runtime shared-library dependencies for any Linux `x86_64` distro, VPS, or container), plus `SHA256SUMS.txt`. Mark the downloaded file executable (`chmod +x which-model-ai-linux-x86_64` or `chmod +x which-model-ai-linux-x86_64-musl`) before running it.
    - **Build From Source (Rust stable on Linux `x86_64`):**
      ```sh
      git clone https://github.com/cybort18/which-model-AI.git

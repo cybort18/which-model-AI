@@ -24,7 +24,7 @@ pub const DECIMAL_GIGA: f64 = 1_000_000_000.0;
 pub const CPU_RAM_BUDGET_FRACTION: f64 = 0.85;
 
 /// Maximum fraction of reconstructed UMA physical memory pool budgeted for combined LLM workloads
-/// (verified against Windows WDDM VidMM behavior on APUs; prevents OS swap thrashing).
+/// (prevents OS swap thrashing on APUs/integrated GPUs).
 pub const UMA_COMBINED_POOL_FRACTION: f64 = 0.80;
 
 /// Platform-agnostic error returned by hardware probes and micro-benchmark backends.
@@ -436,7 +436,8 @@ impl GpuAdapterInfo {
     /// - Uses `local_budget_bytes - local_current_usage_bytes` when live OS budget telemetry is available.
     /// - On [`GpuMemoryArchitecture::Discrete`], falls back to `dedicated_vram_bytes` (never adding
     ///   `shared_system_memory_bytes`, which spills over PCIe).
-    /// - On [`GpuMemoryArchitecture::UnifiedUma`], falls back to `dedicated_vram_bytes + shared_system_memory_bytes`
+    /// - On [`GpuMemoryArchitecture::UnifiedUma`], falls back to
+    ///   `dedicated_vram_bytes + shared_system_memory_bytes - local_current_usage_bytes`
     ///   (which callers still cap against physical host RAM availability via [`MemoryPoolAccounting`]).
     #[must_use]
     pub const fn usable_local_vram_bytes(&self) -> u64 {
@@ -448,7 +449,8 @@ impl GpuAdapterInfo {
                 GpuMemoryArchitecture::Discrete => self.dedicated_vram_bytes,
                 GpuMemoryArchitecture::UnifiedUma => self
                     .dedicated_vram_bytes
-                    .saturating_add(self.shared_system_memory_bytes),
+                    .saturating_add(self.shared_system_memory_bytes)
+                    .saturating_sub(self.local_current_usage_bytes),
             }
         }
     }
@@ -907,8 +909,21 @@ impl SystemBenchmarkSnapshot {
 
 /// OS-agnostic hardware discovery interface.
 ///
-/// Implementations live in OS-specific submodules (e.g., `platform::windows`;
-/// future `platform::linux` / `platform::macos` backends).
+/// Parses a canonical `"luid:HHHHHHHH:LLLLLLLL"` adapter ID back into `(HighPart, LowPart)`.
+#[must_use]
+pub fn parse_luid_id(id: &str) -> Option<(i32, u32)> {
+    let rest = id.strip_prefix("luid:")?;
+    let (hi_hex, lo_hex) = rest.split_once(':')?;
+    if hi_hex.len() != 8 || lo_hex.len() != 8 {
+        return None;
+    }
+    let hi = u32::from_str_radix(hi_hex, 16).ok()? as i32;
+    let lo = u32::from_str_radix(lo_hex, 16).ok()?;
+    Some((hi, lo))
+}
+
+/// Implementations live in OS-specific submodules (`platform::windows`, `platform::linux`;
+/// future `platform::macos` backend).
 pub trait HardwareProbe {
     /// Queries CPU model, physical core count, logical thread count, L3 cache size, and SIMD flags.
     fn probe_cpu(&self) -> Result<CpuInfo, PlatformError>;
@@ -916,7 +931,7 @@ pub trait HardwareProbe {
     /// Queries OS-visible total and available physical RAM in exact bytes.
     fn probe_memory(&self) -> Result<MemoryInfo, PlatformError>;
 
-    /// Enumerates hardware GPU adapters, strictly excluding software/WARP rasterizers.
+    /// Enumerates hardware GPU adapters, strictly excluding software/WARP/llvmpipe/SwiftShader rasterizers.
     fn probe_gpus(&self) -> Result<Vec<GpuAdapterInfo>, PlatformError>;
 
     /// Probes the complete system hardware inventory.

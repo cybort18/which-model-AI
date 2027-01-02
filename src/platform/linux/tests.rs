@@ -638,4 +638,59 @@ fn adversarial_proc_and_sysfs_inputs_never_panic_and_handle_over_64_cpus() {
     );
     let info = probe_cpu_info_at(tmp_brand.root(), None).expect("non-ASCII cpuinfo probe");
     assert!(!info.brand.is_empty());
+
+    // 6. Nested cgroup v2: parent (8 GiB limit, 7.9 GiB used -> 0.1 GiB free) constrains tighter
+    //    child (4 GiB limit, 3.5 GiB used -> 0.5 GiB free).
+    let tmp_nested = TempDir::new("adv_nested_cgv2");
+    tmp_nested.write(
+        "proc/meminfo",
+        "MemTotal:       33554432 kB\nMemAvailable:   30000000 kB\n",
+    );
+    tmp_nested.write("proc/self/cgroup", "0::/parent/child\n");
+    tmp_nested.write("sys/fs/cgroup/cgroup.controllers", "memory cpu\n");
+    tmp_nested.write("sys/fs/cgroup/memory.max", "max\n");
+    tmp_nested.write("sys/fs/cgroup/parent/memory.max", &format!("{}\n", 8 * GIB));
+    tmp_nested.write(
+        "sys/fs/cgroup/parent/memory.current",
+        &format!("{}\n", (79 * GIB) / 10),
+    );
+    tmp_nested.write(
+        "sys/fs/cgroup/parent/child/memory.max",
+        &format!("{}\n", 4 * GIB),
+    );
+    tmp_nested.write(
+        "sys/fs/cgroup/parent/child/memory.current",
+        &format!("{}\n", (35 * GIB) / 10),
+    );
+    let mem_nested = probe_memory_info_at(tmp_nested.root()).expect("nested cgroup v2 mem");
+    assert_eq!(mem_nested.total_phys_bytes, 4 * GIB);
+    assert_eq!(mem_nested.avail_phys_bytes, 8 * GIB - (79 * GIB) / 10);
+
+    // 7. Partial sysfs topology (cpu0 readable, cpu1 missing) falls back cleanly without dropping cpu1.
+    let tmp_partial = TempDir::new("adv_partial_sysfs");
+    tmp_partial.write("sys/devices/system/cpu/online", "0-1\n");
+    tmp_partial.write(
+        "sys/devices/system/cpu/cpu0/topology/thread_siblings_list",
+        "0\n",
+    );
+    tmp_partial.write(
+        "proc/cpuinfo",
+        "processor\t: 0\nphysical id\t: 0\ncore id\t: 0\n\nprocessor\t: 1\nphysical id\t: 0\ncore id\t: 1\n",
+    );
+    let partial_info = probe_cpu_info_at(tmp_partial.root(), None).expect("partial sysfs fallback");
+    assert_eq!(partial_info.physical_cores, 2);
+
+    // 8. Hybrid cpu_core + cpu_lowpower (without cpu_atom) still distinguishes P-cores vs E/LP-E cores.
+    let tmp_lp = TempDir::new("adv_lowpower");
+    tmp_lp.write("sys/devices/system/cpu/online", "0-3\n");
+    for c in 0..4u32 {
+        tmp_lp.write(
+            &format!("sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list"),
+            &format!("{c}\n"),
+        );
+    }
+    tmp_lp.write("sys/devices/cpu_core/cpus", "0-1\n");
+    tmp_lp.write("sys/devices/cpu_lowpower/cpus", "2-3\n");
+    let lp_info = probe_cpu_info_at(tmp_lp.root(), None).expect("lowpower hybrid probe");
+    assert_eq!((lp_info.p_cores, lp_info.e_cores), (2, 2));
 }

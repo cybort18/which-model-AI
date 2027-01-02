@@ -439,7 +439,7 @@ PCIe 3.0 (8 GT/s/lane) and PCIe 4.0 (16 GT/s/lane) both use `128b/130b` physical
 
 ### 5.1 Zero-Footprint `run.ps1` Design (`irm ... | iex`)
 
-To make `irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/run.ps1 | iex` both **zero-footprint** and **cryptographically verified**:
+To make `irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 | iex` both **zero-footprint** and **cryptographically verified**:
 
 1. **TLS 1.2+ for Windows PowerShell 5.1:** Windows PowerShell 5.1 defaults to TLS 1.0 on older Windows 10 builds; force TLS 1.2 before any `Invoke-WebRequest`/`Invoke-RestMethod`:
    ```powershell
