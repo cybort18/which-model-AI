@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
+### Added
+- Linux `x86_64` support via `src/platform/linux/` (`/proc` + `sysfs` CPU/RAM/L3/hybrid topology, cgroup v1/v2 memory and CPU quota clamping, and `ash`/`wgpu` Vulkan GPU probing with dynamic `libvulkan.so.1` loading and graceful CPU-only fallback) alongside shared `src/platform/x86_cpuid.rs`.
+- Default `gpu` Cargo feature (`--no-default-features` builds CPU-only binaries without `wgpu`, `pollster`, `bytemuck`, or `ash`), unified cross-platform `src/main.rs`, and POSIX ephemeral runner `scripts/run.sh` with automatic `gnu` (Vulkan) vs. static `musl` (CPU-only) selection, SHA-256 verification, and trap cleanup.
+- 3-target `.github/workflows/release.yml` publishing `which-model-ai-windows-x86_64.exe`, `which-model-ai-linux-x86_64` (glibc `>= 2.35`, no hard `DT_NEEDED libvulkan`), and `which-model-ai-linux-x86_64-musl` (`static-pie` / statically linked CPU-only) with a unified `SHA256SUMS.txt`, per-binary build provenance attestations, and automatic release notes extracted from `CHANGELOG.md`.
+- Dual-OS `.github/workflows/ci.yml` covering Linux `x86_64` (`gnu` + `musl` `--no-default-features`, `run.sh` syntax/local-binary checks) and Windows `x86_64` (including `--no-default-features` check).
+- Updated `README.md`, `CONTRIBUTING.md`, `METHODOLOGY.md`, `SECURITY.md`, `tools/calibrate/README.md`, issue/PR templates, `assets/header-dark.svg`, `assets/header-light.svg`, and `assets/social-preview.png` for Windows + Linux `x86_64` (DX12 & Vulkan).
+
+### Fixed
+- Fixed Vulkan GPU memory telemetry in `src/platform/linux/vulkan.rs` so `IntegratedGpu` keeps all `DEVICE_LOCAL` heaps (avoiding BIOS carve-out collapse) and counts `HOST_VISIBLE` fallback bytes when no separate host heap exists; tightened `VirtualGpu`/`Other` discrete classification to `> 2 GiB`.
+- Fixed nested cgroup v2/v1 headroom tracking (independent ancestor `min_limit` and `min_avail`), partial `sysfs` sibling-topology fallback, and `cpu_lowpower` hybrid core detection in `src/platform/linux/cpu_ram.rs`, with unit tests covering all three paths.
+- Fixed fallback adapter matching in `src/bench/gpu_wgpu.rs` to guard against cross-matching explicit `vk:<ord>:` IDs, and subtracted `local_current_usage_bytes` on `UnifiedUma` `local_budget_bytes == 0` fallback in `src/platform/mod.rs`.
+- Hardened `scripts/run.sh` with TLS 1.2+ pinning (`curl --proto '=https' --tlsv1.2`, `wget --https-only --secure-protocol=TLSv1_2`), updated `scripts/run.ps1` to download directly from `releases/latest/download/` (avoiding GitHub REST API rate limits) and prefer `$LocalLeaf` checksum matches, and tightened least-privilege `permissions:` plus size/linkage/smoke checks in `.github/workflows/release.yml` and `.github/workflows/ci.yml`.
+- Deduplicated `parse_luid_id` into `src/platform/mod.rs`, gated `platform::windows::dxgi` behind `#[cfg(feature = "gpu")]`, accepted `static-pie linked` `musl` binaries in CI/release checks, and aligned OS-agnostic wording across source comments and docs (preserving `schema_version = "1.0"` JSON field compatibility).
+
 ## [0.2.4] - 2027-01-01
 
 ### Fixed
@@ -121,7 +137,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Stdlib-only `tools/calibrate/calibrate.py` calibration harness supporting Windows PowerShell 5.1 UTF-16LE/UTF-8 BOM JSON inputs and automatic `-nopo 1 -dev none` guarding for pure-CPU `llama-bench` runs.
 - Documentation (`README.md`, `METHODOLOGY.md`, `docs/research_models_and_math.md`, `docs/research_windows_hw.md`) and GitHub Actions CI & Release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) with `< 8 MB` size check, `SHA256SUMS.txt`, and build provenance attestations.
 
-[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/cybort18/which-model-AI/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/cybort18/which-model-AI/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/cybort18/which-model-AI/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/cybort18/which-model-AI/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/cybort18/which-model-AI/compare/v0.2.1...v0.2.2

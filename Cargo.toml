@@ -1,6 +1,6 @@
 [package]
 name = "which-model-ai"
-version = "0.2.4"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Hardware-grounded local LLM estimator and LPR v1.0 roofline benchmark CLI"
