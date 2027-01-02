@@ -28,50 +28,49 @@
 
 ## Sample Output
 
-Rendered from verbatim output of the `v0.2.1` table layout (captured just before the version bump and `summary rows` footer wording polish, so the header prints `v0.2.0`; `.\target\release\which-model-ai.exe --standard --no-color`) with ANSI colors matching `src/output/terminal.rs`, on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 11.33 GiB OS RAM with 5.87 GiB free, Radeon Vega 6 Unified UMA, Windows 11 `x86_64`):
+Rendered from verbatim `v0.3.0` output (`.\target\release\which-model-ai.exe --standard --no-color`) with ANSI colors matching `src/output/terminal.rs`, on an AMD Ryzen 3 5300U laptop (4C/8T Zen 2, 11.33 GiB OS RAM with 5.29 GiB free, Radeon Vega 6 Unified UMA, Windows 11 `x86_64`):
 
 <p align="center">
-  <img alt="which-model-ai terminal output on AMD Ryzen 3 5300U with 5.87 GiB free RAM" src="assets/terminal-demo.png" width="880" />
+  <img alt="which-model-ai v0.3.0 terminal output on AMD Ryzen 3 5300U and Radeon Vega 6 UMA with 5.29 GiB free RAM" src="assets/terminal-demo.png" width="880" />
 </p>
 
-*Why `LPR-0.3B`?* On this run (CPU RAM primary path at `25.52 GB/s` STREAM, `351.6 GOPS` INT8, `5.87 GiB` free RAM / `6.36 GiB` combined usable), 1K-token prompt prefill caps the `<= 4 s` `Interactive` tier at `0.3B` parameters. `Qwen2.5-0.5B-Instruct` hits `62.6 t/s` with a `7.6 s` startup (`Usable`); `Llama-3.2-1B-Instruct` (`24.9 t/s`, `19 s`), `Qwen2.5-3B-Instruct` (`10.4 t/s`, `46 s`), and `Gemma-3-4B-IT` (`8.0 t/s`, `58 s`) still decode at readable speeds (`>= 6 t/s`) with slower prompt startup (`Slow Prompt`); `Qwen2.5-7B-Instruct` (`4.3 t/s`, `113 s`) and `Llama-3.1-8B-Instruct` (`4.0 t/s`, `2.0 m`) drop below reading speed (`Slow`); and only the two nearest `Too Large` models (`Gemma-3-12B-IT` at `8.1 GiB`, `DeepSeek-V2-Lite-Chat` at `9.9 GiB`) appear dimmed, with `6` larger `Too Large` anchor models omitted.
+*Why `LPR-0.5B`?* On this run (Radeon Vega 6 Unified UMA primary path at `19.74 GB/s` GPU STREAM, `952.8/827.5 GFLOPS` FP32, `5.59 GiB` usable UMA budget; `5.29 GiB` free OS RAM / `5.78 GiB` combined usable), 1K-token prompt prefill caps the `<= 4 s` `Interactive` tier at `0.5B` parameters (CPU RAM alternate path: `LPR-0.3B` at `25.05 GB/s` STREAM, `419.3 GOPS` INT8). `Qwen2.5-0.5B-Instruct` hits `61.5 t/s` with a `7.5 s` startup (`Usable`); `Llama-3.2-1B-Instruct` (`24.5 t/s`, `19 s`), `Qwen2.5-3B-Instruct` (`10.3 t/s`, `46 s`), and `Gemma-3-4B-IT` (`7.8 t/s`, `58 s`) still decode at readable speeds (`>= 6 t/s`) with slower prompt startup (`Slow Prompt`); `Qwen2.5-7B-Instruct` (`4.2 t/s`, `113 s`) drops below reading speed (`Slow`); and only the two nearest `Too Large` models (`Llama-3.1-8B-Instruct` at `5.8 GiB`, `Gemma-3-12B-IT` at `8.1 GiB`) appear dimmed, with `7` larger summary rows omitted.
 
 <details>
 <summary>View verbatim plain-text output (<code>--standard --no-color</code>)</summary>
 
 ```text
-which-model-ai v0.2.0 | LPR v1.0 | Q4_K_M @ 4096 ctx | Standard
+which-model-ai v0.3.0 | LPR v1.0 | Q4_K_M @ 4096 ctx | Standard
 ------------------------------------------------------------------------
-Rating: LPR-0.3B  (AMD Ryzen 3 5300U with Radeon Graphics - CPU RAM)
+Rating: LPR-0.5B  (AMD Radeon(TM) Graphics - Unified UMA)
 Bottleneck: Prompt processing speed (1K prefill). Larger ~1B-5B models still fit in memory and decode at readable speeds (>= 6 t/s), but long prompts take longer to start.
 
 CAPACITY TIERS (Q4_K_M @ 4096 ctx, 1K prompt)
   Tier           Target            Max Params  Memory Cap  Decode Cap  Prefill Cap  Bottleneck     
   -------------------------------------------------------------------------------------------------
-  Realtime       >= 30 t/s, <= 2s        0.1B        8.6B        1.0B         0.1B  Prefill Compute
-  Interactive *  >= 15 t/s, <= 4s        0.3B        8.6B        2.0B         0.3B  Prefill Compute
-  Usable         >= 6 t/s, <= 10s        0.7B        8.6B        5.3B         0.7B  Prefill Compute
-  Alt path: AMD Radeon(TM) Graphics (Unified UMA) -> Realtime 0.1B | Interactive 0.3B | Usable 0.6B
+  Realtime       >= 30 t/s, <= 2s        0.2B        7.8B        0.6B         0.2B  Prefill Compute
+  Interactive *  >= 15 t/s, <= 4s        0.5B        7.8B        1.2B         0.5B  Prefill Compute
+  Usable         >= 6 t/s, <= 10s        1.2B        7.8B        3.3B         1.2B  Prefill Compute
+  Alt path: AMD Ryzen 3 5300U with Radeon Graphics (CPU RAM) -> Realtime 0.1B | Interactive 0.3B | Usable 0.7B
 
 HARDWARE MEASUREMENTS
-  CPU     : [PRIMARY] AMD Ryzen 3 5300U with Radeon Graphics (4P/0E, 8T | L3 4.0 MiB | AVX2+FMA)
-  CPU Perf: STREAM 25.52 GB/s (read 26.85 GB/s) | FP32 184.0/182.3 GFLOPS | INT8 351.6 GOPS | tau 0.99
-  Memory  : 11.33 GiB OS RAM (5.87 GiB free) | Physical pool 11.81 GiB | Combined usable 6.36 GiB
-  GPU [0] : [ALT] AMD Radeon(TM) Graphics (Unified UMA, LegacyNonMatrix) | Ded 0.48 GiB | Budget 5.59 GiB (Usable 5.59 GiB)
-  GPU Perf: STREAM 28.25 GB/s (192 MiB x3) | FP32 442.0/434.7 GFLOPS | tau 0.98 | PCIe N/A (UMA)
+  CPU     : [ALT] AMD Ryzen 3 5300U with Radeon Graphics (4P/0E, 8T | L3 4.0 MiB | AVX2+FMA)
+  CPU Perf: STREAM 25.05 GB/s (read 24.42 GB/s) | FP32 355.3/296.8 GFLOPS | INT8 419.3 GOPS | tau 0.84
+  Memory  : 11.33 GiB OS RAM (5.29 GiB free) | Physical pool 11.81 GiB | Combined usable 5.78 GiB
+  GPU [0] : [PRIMARY] AMD Radeon(TM) Graphics (Unified UMA, LegacyNonMatrix) | Ded 0.48 GiB | Budget 5.59 GiB (Usable 5.59 GiB)
+  GPU Perf: STREAM 19.74 GB/s (192 MiB x3) | FP32 952.8/827.5 GFLOPS | tau 0.87 | PCIe N/A (UMA)
 
 COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
-  Model                  Arch             Memory    Decode  1K Prompt  Execution  Status     
-  -------------------------------------------------------------------------------------------
-  Qwen2.5-0.5B-Instruct  Dense 0.5B      0.8 GiB  62.6 t/s      7.6 s  CPU        Usable     
-  Llama-3.2-1B-Instruct  Dense 1.2B      1.3 GiB  24.9 t/s       19 s  CPU        Slow Prompt
-  Qwen2.5-3B-Instruct    Dense 3.1B      2.4 GiB  10.4 t/s       46 s  CPU        Slow Prompt
-  Gemma-3-4B-IT          Dense 3.9B      2.9 GiB   8.0 t/s       58 s  CPU        Slow Prompt
-  Qwen2.5-7B-Instruct    Dense 7.6B      5.1 GiB   4.3 t/s      113 s  CPU        Slow       
-  Llama-3.1-8B-Instruct  Dense 8.0B      5.6 GiB   4.0 t/s      2.0 m  CPU        Slow       
-  Gemma-3-12B-IT         Dense 11.8B     8.1 GiB         -          -  -          Too Large  
-  DeepSeek-V2-Lite-Chat  MoE 15.7B/2.4B  9.9 GiB         -          -  -          Too Large  
-  Showing 8 of 70 verified models (6 larger Too Large models omitted). Re-run with --explain to show all 70 models and Roofline math.
+  Model                  Arch          Memory    Decode  1K Prompt  Execution  Status     
+  ----------------------------------------------------------------------------------------
+  Qwen2.5-0.5B-Instruct  Dense 0.5B   0.8 GiB  61.5 t/s      7.5 s  CPU        Usable     
+  Llama-3.2-1B-Instruct  Dense 1.2B   1.3 GiB  24.5 t/s       19 s  CPU        Slow Prompt
+  Qwen2.5-3B-Instruct    Dense 3.1B   2.4 GiB  10.3 t/s       46 s  CPU        Slow Prompt
+  Gemma-3-4B-IT          Dense 3.9B   2.9 GiB   7.8 t/s       58 s  CPU        Slow Prompt
+  Qwen2.5-7B-Instruct    Dense 7.6B   5.1 GiB   4.2 t/s      113 s  CPU        Slow       
+  Llama-3.1-8B-Instruct  Dense 8.0B   5.8 GiB         -          -  -          Too Large  
+  Gemma-3-12B-IT         Dense 11.8B  8.1 GiB         -          -  -          Too Large  
+  Showing 7 of 70 verified models (7 larger summary rows omitted). Re-run with --explain to show all 70 models and Roofline math.
 ```
 
 </details>
@@ -120,7 +119,7 @@ COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
 
 1. **Ephemeral Zero-Footprint Run (POSIX `sh`):**
 
-   Automatically selects `which-model-ai-linux-x86_64` (Vulkan GPU + CPU, glibc `>= 2.35`) on GPU desktops/workstations or `which-model-ai-linux-x86_64-musl` (statically linked CPU-only) on headless VPSes, containers, Alpine/musl hosts, or when `--cpu-only` / `--device cpu` is passed, verifies `SHA256SUMS.txt`, executes, and cleans up on exit or signal:
+   Automatically selects `which-model-ai-linux-x86_64` (Vulkan GPU + CPU; runner requires glibc `>= 2.35`, with `v0.3.0` binary max symbol `GLIBC_2.34`) on GPU desktops/workstations or `which-model-ai-linux-x86_64-musl` (statically linked CPU-only) on headless VPSes, containers, Alpine/musl hosts, or when `--cpu-only` / `--device cpu` is passed, verifies `SHA256SUMS.txt`, executes, and cleans up on exit or signal:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.sh | sh
@@ -142,7 +141,7 @@ COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
 
 2. **Direct Binary Download or Build From Source:**
 
-   - **Prebuilt Binaries:** From [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest), download `which-model-ai-linux-x86_64` (Vulkan GPU + CPU, requires glibc `>= 2.35` and loads `libvulkan.so.1` via `dlopen` if present, falling back to CPU-only) or `which-model-ai-linux-x86_64-musl` (fully static CPU-only binary with zero runtime shared-library dependencies for any Linux `x86_64` distro, VPS, or container), plus `SHA256SUMS.txt`. Mark the downloaded file executable (`chmod +x which-model-ai-linux-x86_64` or `chmod +x which-model-ai-linux-x86_64-musl`) before running it.
+   - **Prebuilt Binaries:** From [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest), download `which-model-ai-linux-x86_64` (Vulkan GPU + CPU; CI-guaranteed glibc `>= 2.35`, with `v0.3.0` binary max symbol `GLIBC_2.34`; loads `libvulkan.so.1` via `dlopen` if present, falling back to CPU-only) or `which-model-ai-linux-x86_64-musl` (fully static CPU-only binary with zero runtime shared-library dependencies for any Linux `x86_64` distro, VPS, or container), plus `SHA256SUMS.txt`. Mark the downloaded file executable (`chmod +x which-model-ai-linux-x86_64` or `chmod +x which-model-ai-linux-x86_64-musl`) before running it.
    - **Build From Source (Rust stable on Linux `x86_64`):**
      ```sh
      git clone https://github.com/cybort18/which-model-AI.git
@@ -235,7 +234,7 @@ Most users can run `which-model-ai` with no flags at all. Here are the most usef
 
 ## Supported Systems
 
-- **Operating system:** Windows 10 or Windows 11 (`x86_64`), and Linux (`x86_64`: glibc `>= 2.35` for GPU+CPU, or static `musl` CPU-only on any Linux distro, VPS, or container; honors `/proc/meminfo`, cgroup v2/v1 memory and CPU quotas, and `sched_getaffinity`).
+- **Operating system:** Windows 10 or Windows 11 (`x86_64`), and Linux (`x86_64`: CI-guaranteed glibc `>= 2.35` for GPU+CPU with `v0.3.0` binary max symbol `GLIBC_2.34`, or static `musl` CPU-only on any Linux distro, VPS, or container; honors `/proc/meminfo`, cgroup v2/v1 memory and CPU quotas, and `sched_getaffinity`).
 - **Graphics card:** Works with NVIDIA, AMD, and Intel GPUs (via DirectX 12 on Windows, or Vulkan via `libvulkan.so.1` on Linux). Software/virtual rasterizers (WARP, llvmpipe, lavapipe, SwiftShader) are excluded; if no compatible GPU or Vulkan driver is found, it still runs using your CPU and RAM.
 - **Extra software:** None required on Windows or for CPU-only Linux (`which-model-ai-linux-x86_64-musl`). Linux GPU benchmarking uses your existing Mesa/NVIDIA/Intel Vulkan ICD (`libvulkan.so.1`). No Python, no CUDA Toolkit, no elevated privileges, and no AI model downloads.
 - **Other platforms:** macOS is not supported yet.
