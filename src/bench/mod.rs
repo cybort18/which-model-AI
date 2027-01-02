@@ -1,15 +1,16 @@
-//! OS-agnostic CPU and Windows DX12 GPU hardware micro-benchmark engine.
+//! OS-agnostic CPU and GPU hardware micro-benchmark engine.
 //!
 //! - [`cpu_stream`]: McCalpin (1995) cache-bypassing STREAM Triad (`24 B/elem` `f64`) plus
 //!   read-only streaming diagnostic pass over physical P-cores.
 //! - [`cpu_compute`]: Runtime-dispatched SIMD (`AVX-512` -> `AVX2+FMA` -> scalar) FP32 FMA and
 //!   Q4/INT8 dot-product micro-kernels with warmup, burst, and sustained thermal `tau` sampling.
-//! - `gpu_wgpu` (Windows): Explicit FXC (`d3dcompiler_47.dll`) DX12 `wgpu 31.0.1` VRAM/UMA
-//!   STREAM Triad bandwidth, TDR-safe register-tiled FP32 FMA compute, and Discrete PCIe H2D/D2H.
+//! - `gpu_wgpu` (when compiled with `gpu` feature): DX12 (Windows, explicit FXC `d3dcompiler_47.dll`)
+//!   and Vulkan (Linux) `wgpu 31.0.1` VRAM/UMA STREAM Triad bandwidth, TDR-safe register-tiled FP32
+//!   FMA compute, and Discrete PCIe H2D/D2H.
 
 pub mod cpu_compute;
 pub mod cpu_stream;
-#[cfg(target_os = "windows")]
+#[cfg(feature = "gpu")]
 pub mod gpu_wgpu;
 
 #[cfg(test)]

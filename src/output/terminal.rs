@@ -388,9 +388,15 @@ pub fn render_terminal_report(
             }
             _ => String::new(),
         };
-        let warn_line = format!(
-            "Warning: Models marked Hybrid (-ngl K / -ncmoe K) exceed local VRAM. Pass -ngl <K> or --n-cpu-moe <K> explicitly in llama.cpp to avoid Windows WDDM Shared GPU Memory spill over PCIe{spilled_note}."
-        );
+        let is_wddm_spill = report.memory_accounting.wddm_shared_spill_pool_bytes > 0
+            || spill.silent_wddm_virtualization_likely;
+        let warn_line = if is_wddm_spill {
+            format!(
+                "Warning: Models marked Hybrid (-ngl K / -ncmoe K) exceed local VRAM. Pass -ngl <K> or --n-cpu-moe <K> explicitly in llama.cpp to avoid Windows WDDM Shared GPU Memory spill over PCIe{spilled_note}."
+            )
+        } else {
+            "Warning: Models marked Hybrid (-ngl K / -ncmoe K) exceed local VRAM. Pass -ngl <K> or --n-cpu-moe <K> explicitly in llama.cpp to split across GPU VRAM and host RAM without out-of-memory or host-spill stalls.".to_owned()
+        };
         let _ = writeln!(out, "  {}", st.yellow(&warn_line));
     }
 
@@ -671,10 +677,14 @@ fn write_hardware_section(
     );
 
     if snapshot.hardware.gpus.is_empty() {
-        let _ = writeln!(
-            out,
+        let gpu_empty_line = if !cfg!(feature = "gpu") {
+            "  GPU     : None (CPU-only build without GPU backend)"
+        } else if cfg!(target_os = "windows") {
             "  GPU     : None detected (CPU-only mode; WARP/software adapters excluded)"
-        );
+        } else {
+            "  GPU     : None detected (CPU-only mode; software/headless Vulkan adapters excluded)"
+        };
+        let _ = writeln!(out, "{gpu_empty_line}");
         return;
     }
 
@@ -866,10 +876,23 @@ fn write_explain_appendix(
         "    LPR KV curve: 40.5 * sqrt(P_B) KiB/tok FP16 (48 dense GQA models: log-log R^2 = 0.54, MAPE = 42.8%, 0.32x-3.62x spread; excludes SWA/MLA). Model table above uses exact config.json KV specs."
     );
     if !snapshot.gpu_benches.is_empty() {
-        let _ = writeln!(
-            out,
+        let is_dx12 = snapshot
+            .hardware
+            .gpus
+            .iter()
+            .any(|g| g.id.starts_with("luid:"))
+            || (cfg!(target_os = "windows")
+                && snapshot
+                    .hardware
+                    .gpus
+                    .iter()
+                    .all(|g| !g.id.starts_with("pci:") && !g.id.starts_with("vk:")));
+        let prefill_note = if is_dx12 {
             "    GPU prefill : DX12 FXC SM 5.1 measures FP32 FMA (lowered to HLSL mad; not Tensor Cores/WMMA/XMX), scaled by k_comp_vs_fp32; real llama-bench prefill typically varies +/-15-25%."
-        );
+        } else {
+            "    GPU prefill : Vulkan SPIR-V compute measures FP32 FMA (not Tensor Cores/WMMA/XMX), scaled by k_comp_vs_fp32; real llama-bench prefill typically varies +/-15-25%."
+        };
+        let _ = writeln!(out, "{prefill_note}");
     }
 
     let _ = writeln!(out, "  Active Coefficients:");

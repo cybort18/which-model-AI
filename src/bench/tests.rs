@@ -237,7 +237,7 @@ fn win32_hardware_probe_invariants() {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(feature = "gpu")]
 #[test]
 fn gpu_bandwidth_buffer_sizing_enforces_cache_bust_caps_uma_safety_and_floor() {
     use crate::bench::gpu_wgpu::{
@@ -357,7 +357,7 @@ fn gpu_bandwidth_buffer_sizing_enforces_cache_bust_caps_uma_safety_and_floor() {
     );
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(feature = "gpu")]
 #[test]
 fn gpu_tdr_chunk_sizing_stays_strictly_below_50ms_across_gpu_range() {
     use crate::bench::gpu_wgpu::{
@@ -389,7 +389,7 @@ fn gpu_tdr_chunk_sizing_stays_strictly_below_50ms_across_gpu_range() {
     assert_eq!(compute_bandwidth_dispatches_per_submit(60.0, 35), 1);
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "gpu"))]
 #[test]
 fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
     use crate::bench::gpu_wgpu::{AdapterMatchCandidate, select_matching_adapter_index};
@@ -420,6 +420,7 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
     let candidates = vec![
         AdapterMatchCandidate {
             luid: Some((0, 0x1001)),
+            pci_bus_id: None,
             vendor_id: 0x8086,
             device_id: 0x46A6,
             name: "Intel(R) Iris(R) Xe Graphics".to_owned(),
@@ -427,6 +428,7 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
         },
         AdapterMatchCandidate {
             luid: Some((0, 0x2001)),
+            pci_bus_id: None,
             vendor_id: 0x10DE,
             device_id: 0x2684,
             name: "NVIDIA GeForce RTX 4090".to_owned(),
@@ -434,6 +436,7 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
         },
         AdapterMatchCandidate {
             luid: Some((0, 0x2002)),
+            pci_bus_id: None,
             vendor_id: 0x10DE,
             device_id: 0x2684,
             name: "NVIDIA GeForce RTX 4090".to_owned(),
@@ -441,6 +444,7 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
         },
         AdapterMatchCandidate {
             luid: Some((0, 0x9999)),
+            pci_bus_id: None,
             vendor_id: 0x1414,
             device_id: 0x008C,
             name: "Microsoft Basic Render Driver".to_owned(),
@@ -499,7 +503,7 @@ fn gpu_luid_matching_handles_hybrid_laptops_multi_gpu_and_rejects_warp() {
     assert!(compute_pcie_transfer_bytes(64 * MIB, 8 * GIB, 512 * 1024).is_err());
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "gpu"))]
 #[test]
 fn win32_dxgi_probe_and_cpu_only_graceful_fallback_invariants() {
     use crate::bench::gpu_wgpu::benchmark_gpu_dx12;
@@ -588,4 +592,243 @@ fn win32_dxgi_probe_and_cpu_only_graceful_fallback_invariants() {
     );
     assert_eq!(report.primary_path.backend, BackendKind::CpuOnly);
     assert!(report.primary_path.interactive.max_params_b > 0.0);
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn vulkan_software_adapter_filter_identifies_software_and_keeps_hardware() {
+    use crate::bench::gpu_wgpu::is_software_vulkan_adapter;
+
+    // Software / virtual rasterizers MUST return true.
+    assert!(is_software_vulkan_adapter(
+        wgpu::DeviceType::Cpu,
+        0x10DE,
+        0x2684,
+        "Emulated Device"
+    ));
+    assert!(is_software_vulkan_adapter(
+        wgpu::DeviceType::Other,
+        0x10005,
+        0x0000,
+        "Mesa Software Adapter"
+    ));
+    assert!(is_software_vulkan_adapter(
+        wgpu::DeviceType::VirtualGpu,
+        0x1AE0,
+        0xC0DE,
+        "Google GPU"
+    ));
+    assert!(is_software_vulkan_adapter(
+        wgpu::DeviceType::Other,
+        0x1002,
+        0x1234,
+        "llvmpipe (LLVM 17.0.6, 256 bits)"
+    ));
+    assert!(is_software_vulkan_adapter(
+        wgpu::DeviceType::Other,
+        0x8086,
+        0x0000,
+        "Lavapipe Vulkan Driver"
+    ));
+    assert!(is_software_vulkan_adapter(
+        wgpu::DeviceType::Other,
+        0x0000,
+        0x0000,
+        "SwiftShader Device (Subzero)"
+    ));
+    assert!(is_software_vulkan_adapter(
+        wgpu::DeviceType::Other,
+        0x0000,
+        0x0000,
+        "softpipe"
+    ));
+
+    // Real discrete / integrated hardware adapters MUST return false.
+    assert!(!is_software_vulkan_adapter(
+        wgpu::DeviceType::DiscreteGpu,
+        0x10DE,
+        0x2684,
+        "NVIDIA GeForce RTX 4090"
+    ));
+    assert!(!is_software_vulkan_adapter(
+        wgpu::DeviceType::DiscreteGpu,
+        0x1002,
+        0x744C,
+        "AMD Radeon RX 7900 XTX (RADV NAVI31)"
+    ));
+    assert!(!is_software_vulkan_adapter(
+        wgpu::DeviceType::IntegratedGpu,
+        0x8086,
+        0xA7A0,
+        "Intel(R) Iris(R) Xe Graphics (RPL-P)"
+    ));
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn gpu_pci_and_vk_ordinal_matching_disambiguates_linux_multi_gpu_and_rejects_software() {
+    use crate::bench::gpu_wgpu::{AdapterMatchCandidate, select_matching_adapter_index};
+    use crate::platform::{GpuAdapterInfo, GpuComputeClass, GpuMemoryArchitecture, GpuVendor};
+
+    let make_linux_target = |id: &str, vendor: u32, dev: u32, name: &str| GpuAdapterInfo {
+        id: id.to_owned(),
+        adapter_luid: None,
+        name: name.to_owned(),
+        vendor: GpuVendor::from_pci_vendor_id(vendor),
+        vendor_id: vendor,
+        device_id: dev,
+        memory_arch: GpuMemoryArchitecture::Discrete,
+        compute_class: GpuComputeClass::NvidiaTensor,
+        dedicated_vram_bytes: 24 * GIB,
+        shared_system_memory_bytes: 0,
+        local_budget_bytes: 22 * GIB,
+        local_current_usage_bytes: 0,
+        non_local_budget_bytes: 0,
+        is_high_performance_preferred: true,
+    };
+
+    // 1. `pci:<bus_id>` case-insensitive matching & software exclusion.
+    let pci_candidates = vec![
+        AdapterMatchCandidate {
+            luid: None,
+            pci_bus_id: Some("0000:01:00.0".to_owned()),
+            vendor_id: 0x10005,
+            device_id: 0x0000,
+            name: "llvmpipe".to_owned(),
+            is_software_or_cpu: true,
+        },
+        AdapterMatchCandidate {
+            luid: None,
+            pci_bus_id: Some("0000:03:00.0".to_owned()),
+            vendor_id: 0x10DE,
+            device_id: 0x2684,
+            name: "NVIDIA GeForce RTX 4090".to_owned(),
+            is_software_or_cpu: false,
+        },
+        AdapterMatchCandidate {
+            luid: None,
+            pci_bus_id: Some("0000:04:00.0".to_owned()),
+            vendor_id: 0x10DE,
+            device_id: 0x2684,
+            name: "NVIDIA GeForce RTX 4090".to_owned(),
+            is_software_or_cpu: false,
+        },
+    ];
+
+    let second_pci = make_linux_target(
+        "pci:0000:04:00.0",
+        0x10DE,
+        0x2684,
+        "NVIDIA GeForce RTX 4090",
+    );
+    assert_eq!(
+        select_matching_adapter_index(&second_pci, &pci_candidates),
+        Some(2)
+    );
+
+    // Case-insensitive PCI bus ID match (`0000:03:00.0` vs `0000:03:00.0` uppercase hex).
+    let upper_pci = make_linux_target(
+        "pci:0000:03:00.0",
+        0x10DE,
+        0x2684,
+        "NVIDIA GeForce RTX 4090",
+    );
+    assert_eq!(
+        select_matching_adapter_index(&upper_pci, &pci_candidates),
+        Some(1)
+    );
+    let upper_hex_candidates = vec![AdapterMatchCandidate {
+        luid: None,
+        pci_bus_id: Some("0000:AB:00.0".to_owned()),
+        vendor_id: 0x10DE,
+        device_id: 0x2684,
+        name: "NVIDIA GeForce RTX 4090".to_owned(),
+        is_software_or_cpu: false,
+    }];
+    let lower_hex_target = make_linux_target(
+        "pci:0000:ab:00.0",
+        0x10DE,
+        0x2684,
+        "NVIDIA GeForce RTX 4090",
+    );
+    assert_eq!(
+        select_matching_adapter_index(&lower_hex_target, &upper_hex_candidates),
+        Some(0)
+    );
+
+    // Software candidate at `pci:0000:01:00.0` must be excluded even on exact PCI bus ID match.
+    let sw_pci = make_linux_target("pci:0000:01:00.0", 0x10005, 0x0000, "llvmpipe");
+    assert_eq!(
+        select_matching_adapter_index(&sw_pci, &pci_candidates),
+        None
+    );
+
+    // 2. `vk:<ordinal>:<vendor>:<device>` ordinal disambiguation on identical GPUs without PCI bus info.
+    let vk_candidates = vec![
+        AdapterMatchCandidate {
+            luid: None,
+            pci_bus_id: None,
+            vendor_id: 0x10005,
+            device_id: 0x0000,
+            name: "llvmpipe".to_owned(),
+            is_software_or_cpu: true,
+        },
+        AdapterMatchCandidate {
+            luid: None,
+            pci_bus_id: None,
+            vendor_id: 0x10DE,
+            device_id: 0x2684,
+            name: "NVIDIA GeForce RTX 4090".to_owned(),
+            is_software_or_cpu: false,
+        },
+        AdapterMatchCandidate {
+            luid: None,
+            pci_bus_id: None,
+            vendor_id: 0x8086,
+            device_id: 0xA7A0,
+            name: "Intel(R) Iris(R) Xe Graphics".to_owned(),
+            is_software_or_cpu: false,
+        },
+        AdapterMatchCandidate {
+            luid: None,
+            pci_bus_id: None,
+            vendor_id: 0x10DE,
+            device_id: 0x2684,
+            name: "NVIDIA GeForce RTX 4090".to_owned(),
+            is_software_or_cpu: false,
+        },
+    ];
+
+    let vk_ord_0 = make_linux_target("vk:0:10de:2684", 0x10DE, 0x2684, "NVIDIA GeForce RTX 4090");
+    let vk_ord_2 = make_linux_target("vk:2:10de:2684", 0x10DE, 0x2684, "NVIDIA GeForce RTX 4090");
+    let vk_igpu = make_linux_target(
+        "vk:1:8086:a7a0",
+        0x8086,
+        0xA7A0,
+        "Intel(R) Iris(R) Xe Graphics",
+    );
+    assert_eq!(
+        select_matching_adapter_index(&vk_ord_0, &vk_candidates),
+        Some(1)
+    );
+    assert_eq!(
+        select_matching_adapter_index(&vk_ord_2, &vk_candidates),
+        Some(3)
+    );
+    assert_eq!(
+        select_matching_adapter_index(&vk_igpu, &vk_candidates),
+        Some(2)
+    );
+
+    // Explicit `pci:` mismatch must NOT cross-match a different PCI device.
+    let missing_pci = make_linux_target(
+        "pci:0000:09:00.0",
+        0x10DE,
+        0x2684,
+        "NVIDIA GeForce RTX 4090",
+    );
+    assert_eq!(
+        select_matching_adapter_index(&missing_pci, &pci_candidates),
+        None
+    );
 }

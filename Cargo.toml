@@ -17,15 +17,19 @@ path = "src/lib.rs"
 name = "which-model-ai"
 path = "src/main.rs"
 
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:ash"]
+
 [dependencies]
 lexopt = "0.3.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12", "wgsl"] }
-pollster = "1.0.3"
-bytemuck = { version = "1.25.2", features = ["derive"] }
+wgpu = { version = "31.0.1", optional = true, default-features = false, features = ["std", "dx12", "wgsl"] }
+pollster = { version = "1.0.3", optional = true }
+bytemuck = { version = "1.25.2", optional = true, features = ["derive"] }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_System_SystemInformation",
@@ -36,6 +40,13 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D12",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "31.0.1", optional = true, default-features = false, features = ["std", "vulkan", "wgsl"] }
+pollster = { version = "1.0.3", optional = true }
+bytemuck = { version = "1.25.2", optional = true, features = ["derive"] }
+ash = { version = "0.38", optional = true }
+libc = "0.2.191"
 
 [profile.release]
 opt-level = "z"

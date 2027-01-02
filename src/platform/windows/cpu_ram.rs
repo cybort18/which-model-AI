@@ -4,6 +4,8 @@
 //! All Win32 API signatures are verified against `windows = "0.62.2"` and Microsoft Learn
 //! (`docs/research_windows_hw.md` §2.4).
 
+use crate::platform::x86_cpuid::detect_runtime_simd;
+pub use crate::platform::x86_cpuid::probe_cpu_brand_string;
 use crate::platform::{CpuInfo, MemoryInfo, PlatformError};
 use std::collections::HashSet;
 use std::mem::{align_of, offset_of, size_of, size_of_val};
@@ -398,78 +400,6 @@ fn parse_l3_cache_bytes(buf: &[u64], byte_len: usize) -> Result<u64, PlatformErr
     }
 
     Ok(total_l3_bytes)
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct RuntimeSimd {
-    has_avx2: bool,
-    has_fma: bool,
-    has_avx512: bool,
-    has_vnni: bool,
-    has_neon: bool,
-}
-
-fn detect_runtime_simd() -> RuntimeSimd {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    {
-        RuntimeSimd {
-            has_avx2: std::arch::is_x86_feature_detected!("avx2"),
-            has_fma: std::arch::is_x86_feature_detected!("fma"),
-            has_avx512: std::arch::is_x86_feature_detected!("avx512f"),
-            has_vnni: std::arch::is_x86_feature_detected!("avx512vnni")
-                || std::arch::is_x86_feature_detected!("avxvnni"),
-            has_neon: false,
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        RuntimeSimd {
-            has_avx2: false,
-            has_fma: false,
-            has_avx512: false,
-            has_vnni: false,
-            has_neon: true,
-        }
-    }
-    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
-    {
-        RuntimeSimd::default()
-    }
-}
-
-/// Reads the 48-byte processor brand string directly from x86 `__cpuid(0x80000002..=0x80000004)`.
-pub fn probe_cpu_brand_string() -> String {
-    #[cfg(target_arch = "x86")]
-    use std::arch::x86::__cpuid;
-    #[cfg(target_arch = "x86_64")]
-    use std::arch::x86_64::__cpuid;
-
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    {
-        let max_ext = __cpuid(0x8000_0000).eax;
-        if max_ext >= 0x8000_0004 {
-            let mut bytes = [0u8; 48];
-            for (i, leaf) in [0x8000_0002u32, 0x8000_0003u32, 0x8000_0004u32]
-                .into_iter()
-                .enumerate()
-            {
-                let res = __cpuid(leaf);
-                let off = i * 16;
-                bytes[off..off + 4].copy_from_slice(&res.eax.to_le_bytes());
-                bytes[off + 4..off + 8].copy_from_slice(&res.ebx.to_le_bytes());
-                bytes[off + 8..off + 12].copy_from_slice(&res.ecx.to_le_bytes());
-                bytes[off + 12..off + 16].copy_from_slice(&res.edx.to_le_bytes());
-            }
-            let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-            let raw = String::from_utf8_lossy(&bytes[..end]);
-            let cleaned: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !cleaned.is_empty() {
-                return cleaned;
-            }
-        }
-    }
-
-    "Unknown CPU".to_owned()
 }
 
 #[cfg(test)]

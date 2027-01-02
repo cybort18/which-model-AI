@@ -959,5 +959,10 @@ fn sanitize_positive(value: f64) -> f64 {
     }
 }
 
+pub mod x86_cpuid;
+
 #[cfg(target_os = "windows")]
 pub mod windows;
+
+#[cfg(any(target_os = "linux", test))]
+pub mod linux;

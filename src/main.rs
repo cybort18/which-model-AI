@@ -1,5 +1,6 @@
-//! `which-model-ai` CLI entry point: live hardware discovery, STREAM + SIMD/DX12 micro-benchmarks,
-//! LPR v1.0 Roofline rating, 70-model compatibility matrix, and plain-English terminal or JSON output.
+//! `which-model-ai` CLI entry point: live hardware discovery, STREAM + SIMD/DX12/Vulkan
+//! micro-benchmarks, LPR v1.0 Roofline rating, 70-model compatibility matrix, and plain-English
+//! terminal or JSON output.
 
 use which_model_ai::cli::{CliAction, DeviceSelection, help_text, parse_args, version_text};
 use which_model_ai::engine::lpr::{LprBaseline, evaluate_system_lpr};
@@ -37,9 +38,12 @@ fn main() {
         }
     };
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        use which_model_ai::platform::windows::WindowsPlatform;
+        #[cfg(target_os = "windows")]
+        let platform = which_model_ai::platform::windows::WindowsPlatform::new();
+        #[cfg(target_os = "linux")]
+        let platform = which_model_ai::platform::linux::LinuxPlatform::new();
 
         let cfg = match &opts.calibration_path {
             Some(path) => match CalibrationConfig::from_json_file(path) {
@@ -52,7 +56,6 @@ fn main() {
             None => CalibrationConfig::default(),
         };
 
-        let platform = WindowsPlatform::new();
         let hardware = match platform.probe_system() {
             Ok(hw) => hw,
             Err(e) => {
@@ -69,6 +72,13 @@ fn main() {
                 DeviceSelection::Auto => hardware.preferred_gpu_index().into_iter().collect(),
                 DeviceSelection::GpuIndex(idx) => {
                     if idx >= hardware.gpus.len() {
+                        #[cfg(not(feature = "gpu"))]
+                        if hardware.gpus.is_empty() {
+                            eprintln!(
+                                "Error: --device {idx} out of range (0 hardware GPU(s) detected; CPU-only build without gpu feature)"
+                            );
+                            std::process::exit(2);
+                        }
                         eprintln!(
                             "Error: --device {idx} out of range ({} hardware GPU(s) detected)",
                             hardware.gpus.len()
@@ -173,11 +183,11 @@ fn main() {
         print!("{rendered}");
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (&opts, &registry);
         eprintln!(
-            "which-model-ai v{}: live hardware probing currently supports Windows (future Linux/macOS backends planned).",
+            "which-model-ai v{}: live hardware probing currently supports Windows and Linux x86_64 (macOS backend planned).",
             env!("CARGO_PKG_VERSION")
         );
         std::process::exit(1);

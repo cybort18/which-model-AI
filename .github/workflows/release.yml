@@ -12,8 +12,8 @@ permissions:
   attestations: write
 
 jobs:
-  build-windows-release:
-    name: Build & Publish Windows x86_64 Release
+  build-windows:
+    name: Build Windows x86_64 Release
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -41,7 +41,7 @@ jobs:
           cargo build --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package release asset, assert < 8 MB, and generate SHA256SUMS.txt
+      - name: Stage asset, assert < 8 MB, and smoke-test scripts/run.ps1
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
@@ -62,14 +62,10 @@ jobs:
           }
 
           $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant()
-          $line = "$hash  which-model-ai-windows-x86_64.exe`n"
-          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\SHA256SUMS.txt'), $line, (New-Object System.Text.UTF8Encoding($false)))
-          Get-Content -LiteralPath dist\SHA256SUMS.txt
+          $tmpSums = Join-Path $env:RUNNER_TEMP 'windows-SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText($tmpSums, "$hash  which-model-ai-windows-x86_64.exe`n", (New-Object System.Text.UTF8Encoding($false)))
 
-      - name: Smoke-test ephemeral scripts/run.ps1 against staged release
-        shell: pwsh
-        run: |
-          .\scripts\run.ps1 -LocalBinary dist\which-model-ai-windows-x86_64.exe -LocalChecksums dist\SHA256SUMS.txt -Args "--version"
+          .\scripts\run.ps1 -LocalBinary $dst -LocalChecksums $tmpSums -Args "--version"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Attest build provenance
@@ -77,60 +73,200 @@ jobs:
         with:
           subject-path: dist/which-model-ai-windows-x86_64.exe
 
-      - name: Upload workflow build artifacts
+      - name: Upload Windows release artifact
         uses: actions/upload-artifact@v7
         with:
           name: which-model-ai-windows-x86_64
-          path: |
-            dist/which-model-ai-windows-x86_64.exe
-            dist/SHA256SUMS.txt
+          path: dist/which-model-ai-windows-x86_64.exe
+
+  build-linux-gnu:
+    name: Build Linux x86_64 (Vulkan GPU + CPU) Release
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain (x86_64-unknown-linux-gnu)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify unit tests before release build
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --locked
+
+      - name: Build release binary (x86_64-unknown-linux-gnu)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+
+      - name: Stage asset and run smoke tests
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          src="target/x86_64-unknown-linux-gnu/release/which-model-ai"
+          dst="dist/which-model-ai-linux-x86_64"
+          cp "$src" "$dst"
+          chmod +x "$dst"
+          ls -lh "$dst"
+          "$dst" --version
+          "$dst" --quick --json > "$RUNNER_TEMP/smoke-gnu.json"
+          python3 - "$RUNNER_TEMP/smoke-gnu.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              report = json.load(f)
+          assert report["schema_version"] == "1.0"
+          assert len(report["models"]) == 70
+          assert report["benchmarks"]["cpu"]["ram_bandwidth_gb_s"] > 0
+          assert report["lpr"]["primary_path"]["interactive"]["max_params_b"] > 0
+          PY
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/which-model-ai-linux-x86_64
+
+      - name: Upload Linux gnu release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: which-model-ai-linux-x86_64
+          path: dist/which-model-ai-linux-x86_64
+
+  build-linux-musl:
+    name: Build Linux x86_64 (Static musl CPU-only) Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain (x86_64-unknown-linux-musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify CPU-only unit tests before release build
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --no-default-features --locked
+
+      - name: Build release binary (x86_64-unknown-linux-musl)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo build --release --locked --no-default-features --target x86_64-unknown-linux-musl
+
+      - name: Stage asset, verify static linkage, and run smoke tests
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          src="target/x86_64-unknown-linux-musl/release/which-model-ai"
+          dst="dist/which-model-ai-linux-x86_64-musl"
+          cp "$src" "$dst"
+          chmod +x "$dst"
+          ls -lh "$dst"
+
+          ldd_out=$(ldd "$dst" 2>&1 || true)
+          echo "musl ldd output: $ldd_out"
+          echo "$ldd_out" | grep -qiE 'not a dynamic executable|statically linked'
+          file "$dst" | grep -q 'statically linked'
+
+          "$dst" --version
+          "$dst" --quick --json > "$RUNNER_TEMP/smoke-musl.json"
+          python3 - "$RUNNER_TEMP/smoke-musl.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              report = json.load(f)
+          assert report["schema_version"] == "1.0"
+          assert len(report["models"]) == 70
+          assert report["benchmarks"]["cpu"]["ram_bandwidth_gb_s"] > 0
+          assert report["lpr"]["primary_path"]["interactive"]["max_params_b"] > 0
+          PY
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/which-model-ai-linux-x86_64-musl
+
+      - name: Upload Linux musl release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: which-model-ai-linux-x86_64-musl
+          path: dist/which-model-ai-linux-x86_64-musl
+
+  publish-release:
+    name: Publish Unified Multi-Platform Release
+    needs: [build-windows, build-linux-gnu, build-linux-musl]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download all release artifacts into dist/
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt and smoke-test scripts/run.sh
+        run: |
+          set -euo pipefail
+          chmod +x dist/which-model-ai-linux-x86_64 dist/which-model-ai-linux-x86_64-musl
+          (
+            cd dist
+            sha256sum \
+              which-model-ai-windows-x86_64.exe \
+              which-model-ai-linux-x86_64 \
+              which-model-ai-linux-x86_64-musl > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+          sh -n scripts/run.sh
+          bash -n scripts/run.sh
+          sh scripts/run.sh --local-binary dist/which-model-ai-linux-x86_64-musl --local-checksums dist/SHA256SUMS.txt -- --version
+          sh scripts/run.sh --local-binary dist/which-model-ai-linux-x86_64 --local-checksums dist/SHA256SUMS.txt -- --version
 
       - name: Extract release notes from CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          $ver = $tag.TrimStart('v')
-          $lines = Get-Content -LiteralPath 'CHANGELOG.md' -Encoding UTF8
-          $startHeader = "## [$ver]"
-          $startIdx = -1
-          for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i].StartsWith($startHeader)) {
-              $startIdx = $i + 1
-              break
-            }
-          }
-          if ($startIdx -lt 0) {
-            throw "CHANGELOG.md does not contain a section starting with '$startHeader'."
-          }
-          $endIdx = $lines.Count
-          for ($i = $startIdx; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match '^## \[' -or $lines[$i] -match '^\[[^\]]+\]:\s+https://') {
-              $endIdx = $i
-              break
-            }
-          }
-          $bodyLines = $lines[$startIdx..($endIdx - 1)]
-          $body = (($bodyLines -join "`n").Trim())
-          if ([string]::IsNullOrWhiteSpace($body)) {
-            throw "Extracted CHANGELOG.md section for '$ver' is empty."
-          }
-          $compareLink = $null
-          $linkPrefix = "[$ver]: "
-          foreach ($l in $lines) {
-            if ($l.StartsWith($linkPrefix)) {
-              $compareLink = $l.Substring($linkPrefix.Length).Trim()
-              break
-            }
-          }
-          $notes = if ($compareLink) {
-            "$body`n`n**Full Changelog**: $compareLink`n"
-          } else {
-            "$body`n"
-          }
-          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\RELEASE_NOTES.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
-          Write-Host "Extracted release notes for $tag ($($notes.Length) chars):"
-          Get-Content -LiteralPath 'dist\RELEASE_NOTES.md'
+          set -euo pipefail
+          python3 - "$GITHUB_REF_NAME" <<'PY'
+          import re, sys
+
+          tag = sys.argv[1]
+          ver = tag.lstrip("v")
+          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+              lines = f.read().splitlines()
+
+          start_header = f"## [{ver}]"
+          start_idx = next((i + 1 for i, line in enumerate(lines) if line.startswith(start_header)), -1)
+          if start_idx < 0:
+              raise SystemExit(f"CHANGELOG.md does not contain a section starting with '{start_header}'.")
+
+          end_idx = len(lines)
+          for i in range(start_idx, len(lines)):
+              if re.match(r"^## \[", lines[i]) or re.match(r"^\[[^\]]+\]:\s+https://", lines[i]):
+                  end_idx = i
+                  break
+
+          body = "\n".join(lines[start_idx:end_idx]).strip()
+          if not body:
+              raise SystemExit(f"Extracted CHANGELOG.md section for '{ver}' is empty.")
+
+          link_prefix = f"[{ver}]: "
+          compare_link = next((l[len(link_prefix):].strip() for l in lines if l.startswith(link_prefix)), None)
+          notes = f"{body}\n\n**Full Changelog**: {compare_link}\n" if compare_link else f"{body}\n"
+
+          with open("dist/RELEASE_NOTES.md", "w", encoding="utf-8", newline="\n") as f:
+              f.write(notes)
+          print(f"Extracted release notes for {tag} ({len(notes)} chars):")
+          print(notes)
+          PY
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -140,4 +276,6 @@ jobs:
           generate_release_notes: false
           files: |
             dist/which-model-ai-windows-x86_64.exe
+            dist/which-model-ai-linux-x86_64
+            dist/which-model-ai-linux-x86_64-musl
             dist/SHA256SUMS.txt

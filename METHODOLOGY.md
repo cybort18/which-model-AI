@@ -9,16 +9,16 @@
 Before evaluating any LLM, `which-model-ai` measures real sustained hardware performance on the host:
 
 1. **CPU Sustainable Memory Bandwidth (STREAM Triad):**
-   Implements McCalpin (1995) `stream.c` v5.10 Triad (`a[i] = b[i] + q * c[i]`, `24 B/elem` `f64`, non-temporal `vmovntpd` stores + `sfence` on AVX2/AVX-512) pinned one worker per physical P-core (avoiding SMT sibling contention and hybrid E-core barrier stalls per `llama.cpp#32147`). Each array targets `>= max(4 * L3, 32 MiB)` aligned to 4 KiB OS page boundaries per thread chunk (minimizing cross-node boundary page sharing on NUMA hosts), capped at `<= min(25% avail_phys, 2048 MiB)` total working set (`>= 16 MiB` floor) so 96-128 MiB 3D V-Cache CPUs satisfy `4 * L3` per array when free RAM permits while small-L3 hosts stay unchanged and Windows never swaps. If the cap prevents `4 * L3` per array (low free RAM or extreme server L3), `bypasses_l3_per_array: false` is emitted in `--json` and surfaced as a terminal warning. Pass wall time is aggregated across all workers as `max(t_end) - min(t_start)` to eliminate OS barrier wake-skew. A read-only streaming pass is measured alongside Triad as a diagnostic.
+   Implements McCalpin (1995) `stream.c` v5.10 Triad (`a[i] = b[i] + q * c[i]`, `24 B/elem` `f64`, non-temporal `vmovntpd` stores + `sfence` on AVX2/AVX-512) pinned one worker per physical P-core (avoiding SMT sibling contention and hybrid E-core barrier stalls per `llama.cpp#32147`). On Linux, physical core topology, hybrid `cpu_core`/`cpu_atom` splits, `sched_getaffinity` masks, cgroup v2/v1 memory/CPU quotas, `/proc/meminfo`, and sysfs L3 cache sizes (with safe `0` fallback when absent) are respected before sizing arrays. Each array targets `>= max(4 * L3, 32 MiB)` aligned to 4 KiB OS page boundaries per thread chunk (minimizing cross-node boundary page sharing on NUMA hosts), capped at `<= min(25% avail_phys, 2048 MiB)` total working set (`>= 16 MiB` floor) so 96-128 MiB 3D V-Cache CPUs satisfy `4 * L3` per array when free RAM permits while small-L3 hosts stay unchanged and the host avoids swapping. If the cap prevents `4 * L3` per array (low free RAM or extreme server L3), `bypasses_l3_per_array: false` is emitted in `--json` and surfaced as a terminal warning. Pass wall time is aggregated across all workers as `max(t_end) - min(t_start)` to eliminate OS barrier wake-skew. A read-only streaming pass is measured alongside Triad as a diagnostic.
 2. **CPU SIMD Compute (FP32 FMA & Q4/INT8 Dot-Product + Thermal `tau`):**
    Runtime-dispatched `AVX-512 VNNI -> AVX-512F -> AVX2+FMA -> Scalar` kernels measure:
    - L1-resident packed Q4 (`0..=15`) x INT8 (`-64..=63`) register-tiled dot-product throughput (`int8_gops`, `2 OPs/MAC`, zero `i16` saturation, bit-identical to scalar).
    - Register-tiled FP32 FMA burst peak and steady-state sustained throughput over the mode window (`--quick`: 2 s, `--standard`: 6 s, `--soak`: 45 s), yielding thermal stability ratio `tau = clamp(sustained / burst, 0.25, 1.0)`.
-3. **GPU DXGI / D3D12 Telemetry & `wgpu` DX12 Micro-Benchmarks:**
-   Enumerates hardware adapters via `IDXGIFactory6::EnumAdapterByGpuPreference(HIGH_PERFORMANCE)` (`IDXGIFactory1` fallback), strictly filtering WARP / Microsoft Basic Render Driver adapters even when `DXGI_ADAPTER_FLAG_SOFTWARE` is cleared. Queries live `IDXGIAdapter3::QueryVideoMemoryInfo` (`LOCAL` & `NON_LOCAL` budgets) and `D3D12_FEATURE_DATA_ARCHITECTURE::UMA`, matching DXGI adapters 1-to-1 to `wgpu` DX12 HAL adapters by `AdapterLuid`.
-   - Enforces inbox FXC (`d3dcompiler_47.dll`, Shader Model 5.1 `cs_5_1`) with zero external DLL dependencies.
+3. **GPU Telemetry & `wgpu` Micro-Benchmarks (Windows DX12 / Linux Vulkan):**
+   - **Windows (DXGI / D3D12):** Enumerates hardware adapters via `IDXGIFactory6::EnumAdapterByGpuPreference(HIGH_PERFORMANCE)` (`IDXGIFactory1` fallback), strictly filtering WARP / Microsoft Basic Render Driver adapters even when `DXGI_ADAPTER_FLAG_SOFTWARE` is cleared. Queries live `IDXGIAdapter3::QueryVideoMemoryInfo` (`LOCAL` & `NON_LOCAL` budgets) and `D3D12_FEATURE_DATA_ARCHITECTURE::UMA`, matching DXGI adapters 1-to-1 to `wgpu` DX12 HAL adapters by `AdapterLuid`, and enforcing inbox FXC (`d3dcompiler_47.dll`, Shader Model 5.1 `cs_5_1`) with zero external DLL dependencies.
+   - **Linux (Vulkan + `ash` + sysfs):** Enumerates `wgpu` Vulkan adapters (`dlopen("libvulkan.so.1")` at runtime; absent loader, headless systems, and `--no-default-features` CPU-only builds degrade cleanly to CPU-only), strictly filtering software/virtual rasterizers (`DeviceType::Cpu`, `llvmpipe`, `lavapipe`, `swiftshader`, `softpipe`). Inspects `VkPhysicalDeviceMemoryProperties` (`DEVICE_LOCAL` non-host-visible heaps when present to exclude 256 MiB non-ReBAR BAR apertures), `VK_EXT_memory_budget` (where supported), and Linux sysfs (`/sys/bus/pci/devices/<pci_bus_id>/mem_info_vram_*` and `mem_info_gtt_total` for `amdgpu`, including Mesa RADV APUs where `wgpu-hal` strips `VK_EXT_memory_budget`), matching adapters by PCI bus ID (`pci:...`) or Vulkan ordinal (`vk:...`).
    - **VRAM/UMA Bandwidth (`bandwidth.wgsl`):** Coalesced `vec4<f32>` grid-stride STREAM Triad (`3 * buf_bytes`), targeting `192 MiB` per buffer (busting 64-72 MiB desktop GPU L2/Infinity Cache), clamped `<= min(25% LOCAL.Budget, max_storage_buffer_binding_size, 256 MiB)` plus a UMA free-RAM safety cap (`<= avail_phys / 12` per buffer) and `16 MiB` floor.
-   - **GPU FP32 Compute (`compute_gemm.wgsl`):** Register-tiled FP32 FMA kernel (lowered by naga HLSL to `mad`, 8 accumulators, seeded from packed Q4 `u32` nibbles outside the timed loop to defeat constant-folding) with adaptive pilot calibration keeping every `queue.submit()` chunk `< 50 ms` (`[10, 45] ms` target, >40x below Windows WDDM's 2-second `TdrDelay`), plus warmup (`P8 -> P0`) and burst-vs-sustained thermal `tau`.
+   - **GPU FP32 Compute (`compute_gemm.wgsl`):** Register-tiled FP32 FMA kernel (lowered to HLSL `mad` on DX12 or SPIR-V on Vulkan, 8 accumulators, seeded from packed Q4 `u32` nibbles outside the timed loop to defeat constant-folding) with adaptive pilot calibration keeping every `queue.submit()` chunk `< 50 ms` (`[10, 45] ms` target, >40x below Windows WDDM's 2-second `TdrDelay`), plus warmup (`P8 -> P0`) and burst-vs-sustained thermal `tau`.
    - **PCIe H2D / D2H Transfer:** Measured via upload/readback staging copies on `Discrete` GPUs and skipped (`N/A`) on `UnifiedUma` GPUs.
 
 ---
@@ -85,14 +85,12 @@ Aligned with `llama.cpp` `sched_reserve` compute scratchpad (`n_ubatch = 512`) +
 | Integrated / UMA GPU (`UnifiedUmaGpu`) | `0.65 + 0.012 * P_total` | `0.65 - 1.60 GiB` |
 | CPU-Only System RAM (`CpuOnly`) | `0.45 + 0.010 * P_total` | `0.45 - 1.60 GiB` |
 
-**Windows UMA Anti-Double-Counting Rules:**
-On integrated APUs (`D3D12_FEATURE_DATA_ARCHITECTURE::UMA = true`), Windows DXGI `LOCAL.Budget` already folds the BIOS carve-out (`DedicatedVideoMemory`) and ~50% of OS RAM (`SharedSystemMemory`) together, while `NON_LOCAL.Budget = 0`.
-- `total_physical_pool = ullTotalPhys + DedicatedVideoMemory` (reconstructs installed DRAM without double-counting `SharedSystemMemory` or `LOCAL.Budget`).
-- `combined_usable = min(0.80 * total_physical_pool, ullAvailPhys + DedicatedVideoMemory)`.
-- `gpu_usable_vram = min(LOCAL.Budget - LOCAL.CurrentUsage, combined_usable)`.
-- `cpu_usable_ram = min(0.85 * ullTotalPhys, ullAvailPhys, combined_usable)`.
+**UMA & Linux Anti-Double-Counting Rules:**
+On integrated APUs (`UMA = true` on Windows D3D12, or `DeviceType::IntegratedGpu` on Linux Vulkan), system RAM and GPU-visible memory share the same physical DRAM pool:
+- **Windows DXGI UMA:** `LOCAL.Budget` already folds the BIOS carve-out (`DedicatedVideoMemory`) and ~50% of OS RAM (`SharedSystemMemory`) together, while `NON_LOCAL.Budget = 0`. `total_physical_pool = ullTotalPhys + DedicatedVideoMemory` (reconstructing installed DRAM without double-counting `SharedSystemMemory` or `LOCAL.Budget`), `combined_usable = min(0.80 * total_physical_pool, ullAvailPhys + DedicatedVideoMemory)`, `gpu_usable_vram = min(LOCAL.Budget - LOCAL.CurrentUsage, combined_usable)`, and `cpu_usable_ram = min(0.85 * ullTotalPhys, ullAvailPhys, combined_usable)`.
+- **Linux Vulkan UMA:** Dedicated BIOS carve-out (when reported via sysfs `mem_info_vram_total`) and GTT/host heap pools (`mem_info_gtt_total` or non-`DEVICE_LOCAL` Vulkan heaps) follow the same `total_physical_pool` and `combined_usable` caps using `/proc/meminfo` (and cgroup limits) so shared UMA pools are never double-counted.
 
-On Discrete GPUs (`UMA = false`), `gpu_usable_vram = LOCAL.Budget - LOCAL.CurrentUsage` strictly excludes `SharedSystemMemory` / `NON_LOCAL.Budget` (tracked solely as `wddm_shared_spill_pool_bytes` for spill warnings).
+On Discrete GPUs, `gpu_usable_vram = local_budget - local_current_usage` strictly excludes `SharedSystemMemory` / `NON_LOCAL.Budget`. On Windows, that non-local pool is tracked as `wddm_shared_spill_pool_bytes` for WDDM spill warnings; on Linux, there is no Windows WDDM shared spill pool (`shared_system_memory_bytes = 0`, `non_local_budget_bytes = 0`).
 
 ---
 
@@ -123,14 +121,14 @@ Verified from `llama.cpp` `src/llama-model.cpp` (`i_gpu_start = max(L + 1 - ngl,
   TPS_hybrid   = 1 / T_tok(alpha)
   ```
   Because effective bandwidth is the weighted harmonic mean (Amdahl's Law), offloading 80% of layers to a fast GPU yields ~30% of full GPU speed rather than 80%. On Unified UMA APUs, GPU and CPU share the same DRAM controller, so `which-model-ai` never recommends hybrid layer splitting on UMA.
-- **Regime B - Windows WDDM Shared GPU Memory Spill (Unbounded `-ngl` Overflow):**
-  When allocations exceed physical local VRAM on a discrete GPU, WDDM silently virtualizes overflow pages (`alpha_spill`) into host RAM over PCIe, forcing fine-grained GPU stalls (`eta_pcie = 0.60`, `T_wddm_fault = 2.0 ms`):
+- **Regime B - Windows WDDM Shared GPU Memory Spill (Unbounded `-ngl` Overflow on Windows):**
+  On Windows, when allocations exceed physical local VRAM on a discrete GPU, WDDM silently virtualizes overflow pages (`alpha_spill`) into host RAM over PCIe, forcing fine-grained GPU stalls (`eta_pcie = 0.60`, `T_wddm_fault = 2.0 ms`):
   ```text
   T_tok_spill = (alpha_local * M_read / BW_eff_gpu)
               + (alpha_spill * M_read / (eta_pcie * BW_pcie))
               + T_wddm_fault
   ```
-  Whenever a model exceeds local VRAM on a discrete GPU, `which-model-ai` computes `max_safe_gpu_layers`, recommends explicit `-ngl <k>`, and flags the WDDM spill penalty.
+  Whenever a model exceeds local VRAM on a discrete GPU, `which-model-ai` computes `max_safe_gpu_layers`, recommends explicit `-ngl <k>` (or `-ncmoe <k>` for supported MoE models), and on Windows flags the WDDM spill penalty (on Linux, where no WDDM shared spill pool exists, overflowing local VRAM causes out-of-memory errors or host-spill stalls unless explicit layer/expert offloading is passed).
 
 ### 3.3 Prompt Prefill & Time to First Token (`TTFT`)
 
@@ -211,8 +209,8 @@ Issue `#34640` (`271.7 t/s pp512` on Ryzen 5 5600X with `-ngl 0`) was explicitly
 
 ## 6. Honest Engineering Disclosures & Limitations
 
-1. **DX12 FXC SM 5.1 Probe vs. Native Matrix Hardware:**
-   To remain a single ~3 MB zero-dependency Windows binary using inbox `d3dcompiler_47.dll`, the GPU compute kernel measures portable FP32 FMA rather than vendor-specific CUDA Tensor Core / ROCm WMMA / Intel XMX intrinsics. Real quantized prefill throughput is mapped via architecture-calibrated `k_comp_vs_fp32` factors. While measured FP32 captures actual boost clocks, power limits, and thermal throttling, vendor-specific kernel regressions or novel driver releases can shift real `llama-bench` prefill by +/-15-25%.
+1. **Portable FP32 GPU Compute Probe (DX12 FXC SM 5.1 / Vulkan SPIR-V) vs. Native Matrix Hardware:**
+   To stay a self-contained single binary (using inbox `d3dcompiler_47.dll` on Windows or `dlopen("libvulkan.so.1")` on Linux without CUDA/ROCm/oneAPI SDKs), the GPU compute kernel measures portable FP32 FMA rather than vendor-specific CUDA Tensor Core / ROCm WMMA / Intel XMX intrinsics. Real quantized prefill throughput is mapped via architecture-calibrated `k_comp_vs_fp32` factors. While measured FP32 captures actual boost clocks, power limits, and thermal throttling, vendor-specific kernel regressions or novel driver releases can shift real `llama-bench` prefill by +/-15-25%.
 2. **Short-Term vs. Long-Term Thermal Stability (`tau`):**
    `--standard` measures sustained stability over 6 s (CPU) and 2.5 s (GPU), capturing immediate turbo power-limit (PL2 -> PL1) drop-off. Thin-and-light laptops with heat-pipe thermal soak periods of 30-90 seconds should run `--soak` (45 s CPU / 15 s GPU) for worst-case sustained `tau`.
 3. **Asymmetric Flex-Mode RAM:**

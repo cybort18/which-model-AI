@@ -104,3 +104,107 @@ jobs:
             $parseErrors | ForEach-Object { Write-Error $_.Message }
             exit 1
           }
+
+  linux-test:
+    name: Linux x86_64 Test, Doc & Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain (gnu + musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting (rustfmt)
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy lints (default gpu feature, warnings denied)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run clippy lints (CPU-only --no-default-features, warnings denied)
+        run: cargo clippy --all-targets --no-default-features --locked -- -D warnings
+
+      - name: Run unit tests (default gpu feature, warnings denied)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --locked
+
+      - name: Run unit tests (CPU-only --no-default-features, warnings denied)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --no-default-features --locked
+
+      - name: Build rustdoc (default gpu feature, warnings denied)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --locked
+
+      - name: Build rustdoc (CPU-only --no-default-features, warnings denied)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --no-default-features --locked
+
+      - name: Build release binaries (gnu GPU + musl static CPU-only) and run smoke tests
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target x86_64-unknown-linux-gnu
+          cargo build --release --locked --no-default-features --target x86_64-unknown-linux-musl
+
+          gnu_bin="target/x86_64-unknown-linux-gnu/release/which-model-ai"
+          musl_bin="target/x86_64-unknown-linux-musl/release/which-model-ai"
+
+          ldd_out=$(ldd "$musl_bin" 2>&1 || true)
+          echo "musl ldd output: $ldd_out"
+          echo "$ldd_out" | grep -qiE 'not a dynamic executable|statically linked'
+          file "$musl_bin" | grep -q 'statically linked'
+
+          for bin in "$gnu_bin" "$musl_bin"; do
+            echo "Smoke-testing $bin (--quick --json)..."
+            "$bin" --quick --json > "$RUNNER_TEMP/smoke.json"
+            python3 - "$RUNNER_TEMP/smoke.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              report = json.load(f)
+          assert report["schema_version"] == "1.0", f"unexpected schema_version: {report.get('schema_version')}"
+          assert len(report["models"]) == 70, f"expected 70 models, got {len(report['models'])}"
+          cpu = report["benchmarks"]["cpu"]
+          assert cpu["ram_bandwidth_gb_s"] > 0 and cpu["fp32_gflops"] > 0, f"non-positive CPU metrics: {cpu}"
+          lpr = report["lpr"]["primary_path"]["interactive"]["max_params_b"]
+          assert lpr > 0, f"non-positive LPR: {lpr}"
+          print(f"Smoke test OK: LPR-{lpr:.1f}B, models={len(report['models'])}, CPU STREAM={cpu['ram_bandwidth_gb_s']:.2f} GB/s")
+          PY
+          done
+
+      - name: Validate scripts/run.sh syntax and local-binary verification
+        run: |
+          set -euo pipefail
+          sh -n scripts/run.sh
+          bash -n scripts/run.sh
+
+          musl_bin="target/x86_64-unknown-linux-musl/release/which-model-ai"
+          gnu_bin="target/x86_64-unknown-linux-gnu/release/which-model-ai"
+          cp "$musl_bin" "$RUNNER_TEMP/which-model-ai-linux-x86_64-musl"
+          cp "$gnu_bin" "$RUNNER_TEMP/which-model-ai-linux-x86_64"
+          (
+            cd "$RUNNER_TEMP"
+            sha256sum which-model-ai-linux-x86_64-musl which-model-ai-linux-x86_64 > SHA256SUMS.txt
+          )
+
+          sh scripts/run.sh --local-binary "$RUNNER_TEMP/which-model-ai-linux-x86_64-musl" --local-checksums "$RUNNER_TEMP/SHA256SUMS.txt" -- --version
+          sh scripts/run.sh --local-binary "$RUNNER_TEMP/which-model-ai-linux-x86_64" --local-checksums "$RUNNER_TEMP/SHA256SUMS.txt" -- --version
+
+      - name: Validate Python tooling and model registry
+        run: |
+          set -euo pipefail
+          python3 -B -m py_compile scripts/sync_models.py tools/calibrate/calibrate.py
+          python3 -B scripts/sync_models.py --self-test
+          python3 -B scripts/sync_models.py --check --offline
+          python3 -B tools/calibrate/calibrate.py --self-test

@@ -1,9 +1,11 @@
-//! Windows DX12 (`wgpu 31.0.1`) GPU micro-benchmark engine:
-//! - Explicit [`wgpu::Dx12Compiler::Fxc`] (`d3dcompiler_47.dll`, inbox on Windows 10/11).
-//! - Exact DXGI <-> `wgpu` adapter LUID matching via `adapter.as_hal::<wgpu::hal::api::Dx12>()`.
+//! Cross-platform (`wgpu 31.0.1`) GPU micro-benchmark engine (Windows DX12 + Linux Vulkan):
+//! - Windows: explicit [`wgpu::Dx12Compiler::Fxc`] (`d3dcompiler_47.dll`, inbox on Windows 10/11)
+//!   and exact DXGI <-> `wgpu` adapter LUID matching via `adapter.as_hal::<wgpu::hal::api::Dx12>()`.
+//! - Linux: Vulkan backend with PCI bus ID (`pci:<bus>`) and ordinal (`vk:<ord>:<vendor>:<device>`)
+//!   adapter matching, plus software rasterizer exclusion (`llvmpipe`/`lavapipe`/`swiftshader`).
 //! - Cache-busting `vec4<f32>` STREAM Triad VRAM/UMA bandwidth benchmark (`16 MiB`–`256 MiB`,
 //!   targeting `>= 192 MiB` on dGPUs to bypass 64–72 MiB L2/Infinity Cache while clamping safely
-//!   within WDDM `LOCAL.Budget`, hardware storage limits, and UMA free host RAM).
+//!   within local VRAM budget, hardware storage limits, and UMA free host RAM).
 //! - Register-tiled FP32 `mad` compute benchmark (seeded from packed Q4 `u32` nibbles outside
 //!   the timed loop to defeat constant-folding) with adaptive
 //!   pilot calibration keeping every `queue.submit()` chunk `< 50 ms` (well below Windows WDDM's
@@ -14,7 +16,6 @@
 
 use super::median;
 use crate::bench::cpu_compute::compute_thermal_tau;
-use crate::platform::windows::dxgi::{is_software_or_warp_adapter, parse_luid_id};
 use crate::platform::{
     DECIMAL_GIGA, GpuAdapterInfo, GpuBenchConfig, GpuBenchmarkResult, GpuMemoryArchitecture,
     PlatformError,
@@ -72,23 +73,76 @@ struct ComputeParams {
     _pad1: u32,
 }
 
-/// Metadata extracted from a `wgpu::Adapter` for deterministic DXGI <-> `wgpu` matching.
+/// Parses a canonical `"luid:HHHHHHHH:LLLLLLLL"` adapter ID back into `(HighPart, LowPart)`.
+fn parse_luid_id(id: &str) -> Option<(i32, u32)> {
+    let rest = id.strip_prefix("luid:")?;
+    let (hi_hex, lo_hex) = rest.split_once(':')?;
+    if hi_hex.len() != 8 || lo_hex.len() != 8 {
+        return None;
+    }
+    let hi = u32::from_str_radix(hi_hex, 16).ok()? as i32;
+    let lo = u32::from_str_radix(lo_hex, 16).ok()?;
+    Some((hi, lo))
+}
+
+/// Parses `"vk:<ordinal>:<vendor>:<device>"` into `(ordinal, vendor_id, device_id)`.
+fn parse_vk_ordinal_id(id: &str) -> Option<(usize, u32, u32)> {
+    let rest = id.strip_prefix("vk:")?;
+    let mut parts = rest.split(':');
+    let ordinal = parts.next()?.parse::<usize>().ok()?;
+    let vendor = u32::from_str_radix(parts.next()?, 16).ok()?;
+    let device = u32::from_str_radix(parts.next()?, 16).ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((ordinal, vendor, device))
+}
+
+/// Multi-condition Vulkan software/CPU rasterizer filter (e.g., Mesa llvmpipe/lavapipe/softpipe
+/// or Google SwiftShader).
+#[must_use]
+pub fn is_software_vulkan_adapter(
+    device_type: wgpu::DeviceType,
+    vendor_id: u32,
+    device_id: u32,
+    name: &str,
+) -> bool {
+    if device_type == wgpu::DeviceType::Cpu {
+        return true;
+    }
+    if vendor_id == 0x10005 || (vendor_id == 0x1AE0 && device_id == 0xC0DE) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.contains("llvmpipe")
+        || lower.contains("lavapipe")
+        || lower.contains("swiftshader")
+        || lower.contains("softpipe")
+        || lower.contains("software rasterizer")
+}
+
+/// Metadata extracted from a `wgpu::Adapter` for deterministic OS <-> `wgpu` matching.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterMatchCandidate {
     /// Exact DXGI `AdapterLuid` `(HighPart, LowPart)` queried via `adapter.as_hal::<Dx12>()`.
     pub luid: Option<(i32, u32)>,
+    /// Optional PCI bus ID (`"DDDD:BB:DD.F"`) queried from Vulkan `VK_EXT_pci_bus_info`.
+    pub pci_bus_id: Option<String>,
     pub vendor_id: u32,
     pub device_id: u32,
     pub name: String,
-    /// True if `DeviceType::Cpu` or matched by [`is_software_or_warp_adapter`].
+    /// True if `DeviceType::Cpu` or matched by an OS software/WARP/Vulkan rasterizer filter.
     pub is_software_or_cpu: bool,
 }
 
-/// Deterministically matches a DXGI [`GpuAdapterInfo`] against enumerated `wgpu` adapter candidates.
+/// Deterministically matches a [`GpuAdapterInfo`] against enumerated `wgpu` adapter candidates.
 ///
 /// 1. Strictly excludes all software/WARP/`DeviceType::Cpu` candidates.
-/// 2. Prefers an exact `AdapterLuid` match (100% unambiguous on hybrid iGPU + dGPU laptops).
-/// 3. Falls back to `(vendor_id, device_id, name)` ONLY when LUID is unavailable.
+/// 2. Prefers an exact `AdapterLuid` match on Windows DXGI.
+/// 3. Next matches an exact `pci:` bus ID (case-insensitive) on Linux Vulkan.
+/// 4. Next matches `"vk:<ordinal>:<vendor>:<device>"` by ordinal among non-software candidates.
+/// 5. Falls back to `(vendor_id, device_id, name)` and then `(vendor_id, device_id)` when
+///    authoritative hardware IDs are absent.
 #[must_use]
 pub fn select_matching_adapter_index(
     target: &GpuAdapterInfo,
@@ -105,10 +159,36 @@ pub fn select_matching_adapter_index(
         return Some(idx);
     }
 
+    let target_pci = target.id.strip_prefix("pci:").filter(|s| !s.is_empty());
+    if let Some(want_pci) = target_pci
+        && let Some((idx, _)) = candidates.iter().enumerate().find(|(_, c)| {
+            !c.is_software_or_cpu
+                && c.pci_bus_id
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(want_pci))
+        })
+    {
+        return Some(idx);
+    }
+
+    if let Some((ord, vk_vendor, vk_device)) = parse_vk_ordinal_id(&target.id)
+        && vk_vendor == target.vendor_id
+        && vk_device == target.device_id
+        && let Some((idx, _)) = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.is_software_or_cpu)
+            .nth(ord)
+            .filter(|(_, c)| c.vendor_id == target.vendor_id && c.device_id == target.device_id)
+    {
+        return Some(idx);
+    }
+
     let want_name = target.name.trim().to_ascii_lowercase();
     if let Some((idx, _)) = candidates.iter().enumerate().find(|(_, c)| {
         !c.is_software_or_cpu
             && (target_luid.is_none() || c.luid.is_none())
+            && (target_pci.is_none() || c.pci_bus_id.is_none())
             && c.vendor_id == target.vendor_id
             && c.device_id == target.device_id
             && c.name.trim().to_ascii_lowercase() == want_name
@@ -119,6 +199,7 @@ pub fn select_matching_adapter_index(
     candidates.iter().enumerate().find_map(|(idx, c)| {
         if !c.is_software_or_cpu
             && (target_luid.is_none() || c.luid.is_none())
+            && (target_pci.is_none() || c.pci_bus_id.is_none())
             && c.vendor_id == target.vendor_id
             && c.device_id == target.device_id
         {
@@ -262,15 +343,30 @@ pub fn compute_bandwidth_dispatches_per_submit(pilot_ms: f64, target_chunk_ms: u
     }
 }
 
-/// Runs the complete DX12 `wgpu` GPU micro-benchmark suite for `target` with full panic
+fn target_backend() -> wgpu::Backends {
+    #[cfg(target_os = "windows")]
+    {
+        wgpu::Backends::DX12
+    }
+    #[cfg(target_os = "linux")]
+    {
+        wgpu::Backends::VULKAN
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        wgpu::Backends::PRIMARY
+    }
+}
+
+/// Runs the complete `wgpu` GPU micro-benchmark suite for `target` with full panic
 /// containment (`catch_unwind`) so broken drivers / headless systems degrade cleanly to CPU-only.
-pub fn benchmark_gpu_dx12(
+pub fn benchmark_gpu_wgpu(
     target: &GpuAdapterInfo,
     config: &GpuBenchConfig,
     host_avail_phys_bytes: Option<u64>,
 ) -> Result<GpuBenchmarkResult, PlatformError> {
     match catch_unwind(AssertUnwindSafe(|| {
-        benchmark_gpu_dx12_inner(target, config, host_avail_phys_bytes)
+        benchmark_gpu_wgpu_inner(target, config, host_avail_phys_bytes)
     })) {
         Ok(res) => res,
         Err(payload) => {
@@ -279,7 +375,7 @@ pub fn benchmark_gpu_dx12(
             } else if let Some(s) = payload.downcast_ref::<String>() {
                 s.clone()
             } else {
-                "unknown panic inside wgpu DX12 backend".to_owned()
+                "unknown panic inside wgpu backend".to_owned()
             };
             Err(PlatformError::BenchmarkFailed(format!(
                 "GPU benchmark panicked safely and degraded to CPU-only: {msg}"
@@ -288,26 +384,67 @@ pub fn benchmark_gpu_dx12(
     }
 }
 
+/// Windows DX12 forwarding wrapper preserving the existing public entry point.
+#[cfg(target_os = "windows")]
+pub fn benchmark_gpu_dx12(
+    target: &GpuAdapterInfo,
+    config: &GpuBenchConfig,
+    host_avail_phys_bytes: Option<u64>,
+) -> Result<GpuBenchmarkResult, PlatformError> {
+    benchmark_gpu_wgpu(target, config, host_avail_phys_bytes)
+}
+
 fn inspect_wgpu_adapter(adapter: &wgpu::Adapter) -> AdapterMatchCandidate {
     let info = adapter.get_info();
-    let mut is_sw = info.device_type == wgpu::DeviceType::Cpu
-        || is_software_or_warp_adapter(0, info.vendor, info.device, &info.name);
-    let mut luid = None;
+    let mut is_sw = info.device_type == wgpu::DeviceType::Cpu;
 
-    // SAFETY: `as_hal::<Dx12>()` holds an internal read lock on the DX12 HAL adapter;
-    // `GetDesc1()` is a read-only COM query returning `DXGI_ADAPTER_DESC1` by value.
-    if let Some(hal_adapter) = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() }
-        && let Ok(desc1) = unsafe { hal_adapter.raw_adapter().GetDesc1() }
+    #[cfg(target_os = "windows")]
     {
-        luid = Some((desc1.AdapterLuid.HighPart, desc1.AdapterLuid.LowPart));
-        let dxgi_name = crate::platform::windows::dxgi::decode_utf16_nul(&desc1.Description);
-        if is_software_or_warp_adapter(desc1.Flags, desc1.VendorId, desc1.DeviceId, &dxgi_name) {
+        if crate::platform::windows::dxgi::is_software_or_warp_adapter(
+            0,
+            info.vendor,
+            info.device,
+            &info.name,
+        ) {
+            is_sw = true;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if is_software_vulkan_adapter(info.device_type, info.vendor, info.device, &info.name) {
             is_sw = true;
         }
     }
 
+    #[cfg(target_os = "windows")]
+    let luid = {
+        let mut found_luid = None;
+        // SAFETY: `as_hal::<Dx12>()` holds an internal read lock on the DX12 HAL adapter;
+        // `GetDesc1()` is a read-only COM query returning `DXGI_ADAPTER_DESC1` by value.
+        if let Some(hal_adapter) = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() }
+            && let Ok(desc1) = unsafe { hal_adapter.raw_adapter().GetDesc1() }
+        {
+            found_luid = Some((desc1.AdapterLuid.HighPart, desc1.AdapterLuid.LowPart));
+            let dxgi_name = crate::platform::windows::dxgi::decode_utf16_nul(&desc1.Description);
+            if crate::platform::windows::dxgi::is_software_or_warp_adapter(
+                desc1.Flags,
+                desc1.VendorId,
+                desc1.DeviceId,
+                &dxgi_name,
+            ) {
+                is_sw = true;
+            }
+        }
+        found_luid
+    };
+    #[cfg(not(target_os = "windows"))]
+    let luid = None;
+
+    let pci_bus_id = (!info.device_pci_bus_id.is_empty()).then_some(info.device_pci_bus_id);
+
     AdapterMatchCandidate {
         luid,
+        pci_bus_id,
         vendor_id: info.vendor,
         device_id: info.device,
         name: info.name,
@@ -315,23 +452,27 @@ fn inspect_wgpu_adapter(adapter: &wgpu::Adapter) -> AdapterMatchCandidate {
     }
 }
 
-fn benchmark_gpu_dx12_inner(
+fn benchmark_gpu_wgpu_inner(
     target: &GpuAdapterInfo,
     config: &GpuBenchConfig,
     host_avail_phys_bytes: Option<u64>,
 ) -> Result<GpuBenchmarkResult, PlatformError> {
-    // Explicitly enforce DX12 + inbox FXC (`d3dcompiler_47.dll`) so stale `dxcompiler.dll`
-    // files on a user's PATH can never break `Auto` fallback (`docs/research_windows_hw.md` §2.2).
+    let backend = target_backend();
     let mut inst_desc = wgpu::InstanceDescriptor::new_without_display_handle();
-    inst_desc.backends = wgpu::Backends::DX12;
+    inst_desc.backends = backend;
     inst_desc.flags = wgpu::InstanceFlags::empty();
-    inst_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    // On Windows, explicitly enforce inbox FXC (`d3dcompiler_47.dll`) so stale `dxcompiler.dll`
+    // files on a user's PATH can never break `Auto` fallback (`docs/research_windows_hw.md` §2.2).
+    #[cfg(target_os = "windows")]
+    {
+        inst_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    }
     let instance = wgpu::Instance::new(inst_desc);
 
-    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12));
+    let adapters = pollster::block_on(instance.enumerate_adapters(backend));
     if adapters.is_empty() {
         return Err(PlatformError::UnsupportedHardware(
-            "No DX12 adapters available via wgpu".to_owned(),
+            "No hardware wgpu adapters available".to_owned(),
         ));
     }
 
@@ -339,7 +480,7 @@ fn benchmark_gpu_dx12_inner(
         adapters.iter().map(inspect_wgpu_adapter).collect();
     let matched_idx = select_matching_adapter_index(target, &candidates).ok_or_else(|| {
         PlatformError::UnsupportedHardware(format!(
-            "No hardware wgpu DX12 adapter matched '{}' ({})",
+            "No hardware wgpu adapter matched '{}' ({})",
             target.name, target.id
         ))
     })?;
@@ -347,7 +488,7 @@ fn benchmark_gpu_dx12_inner(
     let limits = adapter.limits();
 
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("which-model-ai-dx12-bench"),
+        label: Some("which-model-ai-wgpu-bench"),
         required_features: wgpu::Features::empty(),
         required_limits: limits.clone(),
         ..Default::default()
@@ -374,7 +515,7 @@ fn benchmark_gpu_dx12_inner(
         target.memory_arch,
         host_avail_phys_bytes,
     )?;
-    let vram_bandwidth_gb_s = run_bandwidth_bench(&device, &queue, buf_bytes, config)?;
+    let vram_bandwidth_gb_s = run_bandwidth_bench(&device, &queue, buf_bytes, &limits, config)?;
     check_uncaptured_error(&captured_error)?;
 
     // 2. PCIe H2D/D2H transfer benchmark on Discrete GPUs ONLY (skipped on UnifiedUma).
@@ -394,7 +535,7 @@ fn benchmark_gpu_dx12_inner(
     };
 
     // 3. TDR-safe register-tiled FP32 FMA compute benchmark (warmup -> burst -> sustained tau).
-    let (fp32_burst_gflops, thermal_tau) = run_compute_bench(&device, &queue, config)?;
+    let (fp32_burst_gflops, thermal_tau) = run_compute_bench(&device, &queue, &limits, config)?;
     check_uncaptured_error(&captured_error)?;
 
     Ok(GpuBenchmarkResult {
@@ -413,7 +554,7 @@ fn check_uncaptured_error(slot: &Arc<Mutex<Option<String>>>) -> Result<(), Platf
         && let Some(msg) = guard.as_ref()
     {
         return Err(PlatformError::BenchmarkFailed(format!(
-            "wgpu DX12 runtime error: {msg}"
+            "wgpu runtime error: {msg}"
         )));
     }
     Ok(())
@@ -487,6 +628,7 @@ fn run_bandwidth_bench(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     buf_bytes: u64,
+    limits: &wgpu::Limits,
     config: &GpuBenchConfig,
 ) -> Result<f64, PlatformError> {
     let num_vec4 = u32::try_from(buf_bytes / 16).map_err(|_| {
@@ -494,10 +636,11 @@ fn run_bandwidth_bench(
             "GPU bandwidth buffer exceeds u32 vec4 index range".to_owned(),
         )
     })?;
-    // Grid-stride dispatch with 4 vec4 elements per thread -> strictly <= 65,535 workgroups even at 256 MiB!
-    let workgroups = num_vec4
-        .div_ceil(WORKGROUP_SIZE * 4)
-        .clamp(1, MAX_WORKGROUPS_1D);
+    // Grid-stride dispatch with 4 vec4 elements per thread -> strictly <= 65,535 (and adapter max) workgroups!
+    let max_wg = MAX_WORKGROUPS_1D
+        .min(limits.max_compute_workgroups_per_dimension)
+        .max(1);
+    let workgroups = num_vec4.div_ceil(WORKGROUP_SIZE * 4).clamp(1, max_wg);
     let stride = workgroups.saturating_mul(WORKGROUP_SIZE);
 
     let storage_usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
@@ -762,8 +905,14 @@ fn run_bandwidth_bench(
 fn run_compute_bench(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    limits: &wgpu::Limits,
     config: &GpuBenchConfig,
 ) -> Result<(f64, f64), PlatformError> {
+    let actual_workgroups = COMPUTE_WORKGROUPS
+        .min(limits.max_compute_workgroups_per_dimension)
+        .max(1);
+    let actual_threads = (actual_workgroups as u64) * (WORKGROUP_SIZE as u64);
+
     // Deterministic 256-entry packed Q4 (`8` nibbles per `u32`, values `0..=15`) seed buffer.
     let mut q4_host = [0u32; 256];
     for (i, slot) in q4_host.iter_mut().enumerate() {
@@ -783,7 +932,7 @@ fn run_compute_bench(
     });
     queue.write_buffer(&q4_buf, 0, bytemuck::cast_slice(&q4_host));
 
-    let out_bytes = COMPUTE_THREADS * 16; // 262,144 * 16 B = 4.0 MiB
+    let out_bytes = actual_threads * 16; // 262,144 * 16 B = 4.0 MiB at default COMPUTE_WORKGROUPS
     let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("compute-out"),
         size: out_bytes,
@@ -887,7 +1036,7 @@ fn run_compute_bench(
             });
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(COMPUTE_WORKGROUPS, 1, 1);
+            pass.dispatch_workgroups(actual_workgroups, 1, 1);
         }
         submit_and_wait(device, queue, enc.finish())
     };
@@ -928,7 +1077,7 @@ fn run_compute_bench(
         let dt = run_chunk(chunk_iters)?;
         if dt > 0.0 && dt.is_finite() {
             zero_dt_retries = 0;
-            let flops = (COMPUTE_THREADS as f64)
+            let flops = (actual_threads as f64)
                 * (chunk_iters as f64)
                 * (COMPUTE_FLOPS_PER_THREAD_ITER as f64);
             samples_gflops.push(flops / (dt * DECIMAL_GIGA));

@@ -2,18 +2,31 @@
 
 Thank you for helping improve `which-model-ai`. This guide covers local development, verification commands, model registry updates, and submitting real hardware calibration data.
 
-## Prerequisites (Windows x86_64)
+## Prerequisites
+
+### Windows (`x86_64`)
 
 - Windows 10 or Windows 11 (`x86_64`).
 - Rust stable toolchain targeting `x86_64-pc-windows-msvc` (installed via `rustup`).
 - Visual Studio Build Tools with C++ x64/x86 tools and the Windows 10/11 SDK (provides `link.exe` and `rc.exe` used by `build.rs` to embed PE `VERSIONINFO` metadata).
 - Python 3 (stdlib only; no pip packages required) for `scripts/sync_models.py` and `tools/calibrate/calibrate.py`.
 
+### Linux (`x86_64`)
+
+- Linux (`x86_64`) with a standard C linker (`cc` / `gcc` or `clang`). No Vulkan SDK is required at build time (`ash` / `wgpu` loads `libvulkan.so.1` dynamically at runtime).
+- Rust stable toolchain with `x86_64-unknown-linux-gnu` and (for static CPU-only builds) `x86_64-unknown-linux-musl` (`rustup target add x86_64-unknown-linux-musl`).
+- Python 3 (stdlib only) for `scripts/sync_models.py` and `tools/calibrate/calibrate.py`.
+
 ## Verification Commands
 
-Before opening a pull request, run the same checks enforced by `.github/workflows/ci.yml`:
+Before opening a pull request, run the same checks enforced by `.github/workflows/ci.yml` for your platform:
+
+### Windows (`PowerShell`)
 
 ```powershell
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+
 $env:RUSTFLAGS = '-D warnings'
 cargo test --locked
 
@@ -21,6 +34,7 @@ $env:RUSTDOCFLAGS = '-D warnings'
 cargo doc --no-deps --locked
 
 python -B -m py_compile scripts/sync_models.py tools/calibrate/calibrate.py
+python -B scripts/sync_models.py --self-test
 python -B scripts/sync_models.py --check --offline
 python -B tools/calibrate/calibrate.py --self-test
 
@@ -36,21 +50,47 @@ if ($parseErrors -and $parseErrors.Count -gt 0) {
 }
 ```
 
-When modifying `src/`, `build.rs`, or `Cargo.toml`, also verify the release build stays under the 8 MB target and embeds PE `VERSIONINFO` metadata:
+### Linux (`sh` / `bash`)
 
-```powershell
-$env:RUSTFLAGS = '-D warnings'
-cargo build --release --locked
-$exe = Get-Item 'target\release\which-model-ai.exe'
-"{0} bytes" -f $exe.Length
-$exe.VersionInfo | Select-Object ProductName, FileVersion, ProductVersion, OriginalFilename, FileDescription
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo clippy --all-targets --no-default-features --locked -- -D warnings
+
+RUSTFLAGS="-D warnings" cargo test --locked
+RUSTFLAGS="-D warnings" cargo test --no-default-features --locked
+
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features --locked
+
+sh -n scripts/run.sh && bash -n scripts/run.sh
+
+python3 -B -m py_compile scripts/sync_models.py tools/calibrate/calibrate.py
+python3 -B scripts/sync_models.py --self-test
+python3 -B scripts/sync_models.py --check --offline
+python3 -B tools/calibrate/calibrate.py --self-test
 ```
+
+When modifying `src/`, `build.rs`, or `Cargo.toml`, also verify the release builds:
+- On Windows, confirm `target\release\which-model-ai.exe` stays under 8 MB and embeds PE `VERSIONINFO` metadata:
+  ```powershell
+  $env:RUSTFLAGS = '-D warnings'
+  cargo build --release --locked
+  $exe = Get-Item 'target\release\which-model-ai.exe'
+  "{0} bytes" -f $exe.Length
+  $exe.VersionInfo | Select-Object ProductName, FileVersion, ProductVersion, OriginalFilename, FileDescription
+  ```
+- On Linux, verify both the GPU-enabled `gnu` binary and static `musl` CPU-only binary build cleanly:
+  ```sh
+  RUSTFLAGS="-D warnings" cargo build --release --locked --target x86_64-unknown-linux-gnu
+  RUSTFLAGS="-D warnings" cargo build --release --locked --no-default-features --target x86_64-unknown-linux-musl
+  ```
 
 ## Engineering Standards
 
 - **Primary-source evidence:** Every formula, quantization bitrate, model architecture field, and efficiency coefficient must cite a verifiable primary source (academic paper, Hugging Face `config.json`, `llama.cpp` source file/issue, or measured `llama-bench` output). Do not guess or invent numbers.
-- **OS-agnostic architecture:** Keep `src/platform/mod.rs` (`HardwareProbe`, `CpuBackend`, `GpuBackend`), `src/engine/`, `src/registry/`, and `src/output/` free of OS-specific or graphics-API-specific types so Phase 2 Linux and macOS backends can be added cleanly.
-- **Minimal binary and dependencies:** Keep the Windows dependency graph lean (a single `windows` crate version aligned with `wgpu-hal`) and avoid unnecessary build or runtime dependencies. Do not commit UPX-packed binaries or external DLL requirements.
+- **OS-agnostic architecture:** Keep `src/platform/mod.rs` (`HardwareProbe`, `CpuBackend`, `GpuBackend`), `src/engine/`, `src/registry/`, and `src/output/` free of OS-specific or graphics-API-specific types (isolating Windows `src/platform/windows/` and Linux `src/platform/linux/` behind those traits) so future backends such as macOS can be added cleanly. Also verify any `#[cfg(feature = "gpu")]` gating compiles cleanly under `--no-default-features`.
+- **Minimal binary and dependencies:** Keep the Windows dependency graph lean (a single `windows` crate version aligned with `wgpu-hal`, with Linux-only crates like `ash` and `libc` gated to `target_os = "linux"`). Avoid unnecessary build or runtime dependencies, UPX-packed binaries, or external DLL/shared-library requirements for CPU-only execution.
 - **Zero warnings and clean CLI output:** Compiler and rustdoc warnings are denied (`-D warnings`). Keep CLI output and documentation in plain, clear English without emojis or decorative ASCII banners.
 
 ## Adding or Updating Models

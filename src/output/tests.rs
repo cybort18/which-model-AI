@@ -1358,3 +1358,140 @@ fn long_context_l3_cap_and_explain_disclosures_render_cleanly() {
     assert_eq!(decoded.schema_version, JSON_SCHEMA_VERSION);
     assert_eq!(decoded.benchmarks.cpu.bypasses_l3_per_array, None);
 }
+
+#[test]
+fn windows_filtered_family_view_keeps_wddm_warning_and_linux_emits_os_accurate_notes() {
+    use crate::engine::roofline::ExecutionPlacement;
+
+    let reg = ModelRegistry::load_embedded().unwrap();
+    let cfg = CalibrationConfig::default();
+
+    // 1. Windows discrete RTX 4060 8GB under `--family` filter with `wddm_shared_spill_pool_bytes > 0`
+    //    must STILL display the Windows WDDM Shared GPU Memory spill warning.
+    let win_snap = snap_rtx_4060_8gb();
+    let win_opts = CliOptions {
+        family_filter: Some("qwen".to_owned()),
+        ..CliOptions::default()
+    };
+    let win_lpr = evaluate_system_lpr(
+        &win_snap,
+        Some(0),
+        LprBaseline::for_workload(win_opts.quant, win_opts.context_tokens),
+        &cfg,
+    );
+    assert!(win_lpr.memory_accounting.wddm_shared_spill_pool_bytes > 0);
+    let win_models: Vec<_> = reg
+        .evaluate_all(
+            &win_snap,
+            Some(0),
+            win_opts.quant,
+            win_opts.context_tokens,
+            &cfg,
+        )
+        .into_iter()
+        .filter(|m| win_opts.matches_model(m))
+        .collect();
+    assert!(win_models.iter().any(|m| {
+        matches!(
+            m.evaluation.placement,
+            ExecutionPlacement::HybridLayerSplit { .. }
+                | ExecutionPlacement::HybridMoeOffload { .. }
+        )
+    }));
+    let win_filtered_out =
+        render_terminal_report(&win_opts, &win_snap, &win_lpr, &win_models, &cfg, false);
+    assert_strictly_plain_ascii(&win_filtered_out);
+    assert!(win_filtered_out.contains("Windows WDDM Shared GPU Memory spill"));
+
+    // 2. Linux discrete GPU (`pci:0000:01:00.0`, shared/non-local == 0, wddm_shared_spill_pool_bytes == 0):
+    //    emits non-WDDM hybrid split warning (zero "Windows WDDM" text) and "Vulkan SPIR-V compute"
+    //    in `--explain` (zero "DX12 FXC" text).
+    let mut linux_snap = snap_rtx_4060_8gb();
+    linux_snap.hardware.gpus[0].id = "pci:0000:01:00.0".to_owned();
+    linux_snap.hardware.gpus[0].adapter_luid = None;
+    linux_snap.hardware.gpus[0].shared_system_memory_bytes = 0;
+    linux_snap.hardware.gpus[0].non_local_budget_bytes = 0;
+    linux_snap.gpu_benches[0].adapter_id = "pci:0000:01:00.0".to_owned();
+
+    let linux_opts = CliOptions {
+        explain: true,
+        ..CliOptions::default()
+    };
+    let linux_lpr = evaluate_system_lpr(
+        &linux_snap,
+        Some(0),
+        LprBaseline::for_workload(linux_opts.quant, linux_opts.context_tokens),
+        &cfg,
+    );
+    assert_eq!(linux_lpr.memory_accounting.wddm_shared_spill_pool_bytes, 0);
+    let linux_models = reg.evaluate_all(
+        &linux_snap,
+        Some(0),
+        linux_opts.quant,
+        linux_opts.context_tokens,
+        &cfg,
+    );
+    assert!(linux_models.iter().any(|m| {
+        matches!(
+            m.evaluation.placement,
+            ExecutionPlacement::HybridLayerSplit { .. }
+                | ExecutionPlacement::HybridMoeOffload { .. }
+        ) && !m.evaluation.wddm_spill.silent_wddm_virtualization_likely
+    }));
+
+    let linux_out = render_terminal_report(
+        &linux_opts,
+        &linux_snap,
+        &linux_lpr,
+        &linux_models,
+        &cfg,
+        false,
+    );
+    assert_strictly_plain_ascii(&linux_out);
+    assert!(
+        linux_out.contains(
+            "split across GPU VRAM and host RAM without out-of-memory or host-spill stalls"
+        )
+    );
+    assert!(!linux_out.contains("Windows WDDM"));
+    assert!(!linux_out.contains("WDDM"));
+    assert!(linux_out.contains("Vulkan SPIR-V compute"));
+    assert!(!linux_out.contains("DX12 FXC"));
+
+    // 3. Empty GPU snapshot renders OS-appropriate line.
+    let mut empty_gpu_snap = snap_ryzen_5300u_uma();
+    empty_gpu_snap.hardware.gpus.clear();
+    empty_gpu_snap.gpu_benches.clear();
+    let empty_opts = CliOptions::default();
+    let empty_lpr = evaluate_system_lpr(
+        &empty_gpu_snap,
+        None,
+        LprBaseline::for_workload(empty_opts.quant, empty_opts.context_tokens),
+        &cfg,
+    );
+    let empty_models = reg.evaluate_all(
+        &empty_gpu_snap,
+        None,
+        empty_opts.quant,
+        empty_opts.context_tokens,
+        &cfg,
+    );
+    let empty_out = render_terminal_report(
+        &empty_opts,
+        &empty_gpu_snap,
+        &empty_lpr,
+        &empty_models,
+        &cfg,
+        false,
+    );
+    assert_strictly_plain_ascii(&empty_out);
+    if !cfg!(feature = "gpu") {
+        assert!(empty_out.contains("None (CPU-only build without GPU backend)"));
+        assert!(!empty_out.contains("WARP"));
+    } else if cfg!(target_os = "windows") {
+        assert!(empty_out.contains("WARP/software adapters excluded"));
+    } else {
+        assert!(empty_out.contains("software/headless Vulkan adapters excluded"));
+        assert!(!empty_out.contains("WARP"));
+    }
+}

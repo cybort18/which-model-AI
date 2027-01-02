@@ -9,6 +9,7 @@ pub mod cpu_ram;
 pub mod dxgi;
 
 use crate::bench::benchmark_cpu_with_pinner;
+#[cfg(feature = "gpu")]
 use crate::bench::gpu_wgpu::benchmark_gpu_dx12;
 use crate::platform::{
     CpuBackend, CpuBenchConfig, CpuBenchmarkResult, CpuInfo, GpuAdapterInfo, GpuBackend,
@@ -37,7 +38,14 @@ impl HardwareProbe for WindowsPlatform {
     }
 
     fn probe_gpus(&self) -> Result<Vec<GpuAdapterInfo>, PlatformError> {
-        dxgi::probe_gpu_adapters()
+        #[cfg(feature = "gpu")]
+        {
+            dxgi::probe_gpu_adapters()
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            Ok(Vec::new())
+        }
     }
 }
 
@@ -63,9 +71,20 @@ impl GpuBackend for WindowsPlatform {
         adapter: &GpuAdapterInfo,
         config: &GpuBenchConfig,
     ) -> Result<GpuBenchmarkResult, PlatformError> {
-        let host_avail = cpu_ram::probe_memory_info()
-            .ok()
-            .map(|m| m.avail_phys_bytes);
-        benchmark_gpu_dx12(adapter, config, host_avail)
+        #[cfg(feature = "gpu")]
+        {
+            let host_avail = cpu_ram::probe_memory_info()
+                .ok()
+                .map(|m| m.avail_phys_bytes);
+            benchmark_gpu_dx12(adapter, config, host_avail)
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            let _ = (adapter, config);
+            Err(PlatformError::UnsupportedHardware(
+                "GPU benchmarking is disabled in CPU-only build (compiled without `gpu` feature)"
+                    .to_owned(),
+            ))
+        }
     }
 }

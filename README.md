@@ -2,26 +2,26 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/header-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="assets/header-light.svg" />
-    <img alt="which-model-ai — Live Roofline LLM estimator for Windows x86_64" src="assets/header-light.svg" width="880" />
+    <img alt="which-model-ai — Live Roofline LLM estimator for Windows and Linux x86_64" src="assets/header-light.svg" width="880" />
   </picture>
 </p>
 
 <p align="center">
-  <strong>Windows 10/11 <code>x86_64</code></strong> · Test your PC before downloading local AI models.
+  <strong>Windows 10/11 &amp; Linux <code>x86_64</code></strong> · Test your machine before downloading local AI models.
 </p>
 
 <p align="center">
   <a href="https://github.com/cybort18/which-model-AI/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/cybort18/which-model-AI/ci.yml?branch=main&amp;style=flat-square&amp;label=CI" /></a>
   <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cybort18/which-model-AI?style=flat-square&amp;color=0e7490" /></a>
   <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" /></a>
-  <a href="#supported-systems"><img alt="Platform Windows 10/11 x86_64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x86__64-0078D4?style=flat-square" /></a>
-  <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Binary size ~3.1 MiB" src="https://img.shields.io/badge/binary-~3.1%20MiB-2ea44f?style=flat-square" /></a>
+  <a href="#supported-systems"><img alt="Platform Windows &amp; Linux x86_64" src="https://img.shields.io/badge/platform-Windows%20%26%20Linux%20x86__64-0078D4?style=flat-square" /></a>
+  <a href="https://github.com/cybort18/which-model-AI/releases/latest"><img alt="Single-binary CLI" src="https://img.shields.io/badge/binary-single%20executable-2ea44f?style=flat-square" /></a>
 </p>
 
-`which-model-ai` is a small, single-file tool for Windows that tests your real CPU, RAM, and GPU speed so you can see which local AI models (LLMs) will run well on your PC without downloading any large model files first. It covers 70 open-weight models from 0.14B to 671B parameters.
+`which-model-ai` is a small, single-file tool for Windows and Linux (`x86_64`) that tests your real CPU, RAM, and GPU speed so you can see which local AI models (LLMs) will run well on your machine without downloading any large model files first. It covers 70 open-weight models from 0.14B to 671B parameters.
 
-- **Real speed tests, not spec-sheet guesses:** Runs a short live benchmark on your PC to measure memory speed, processing speed, and slowdown under sustained load.
-- **Tiny and self-contained:** One `~3.1 MiB` (`~3.3 MB` decimal) file with no installer, no Administrator prompt, and no leftover files when run through PowerShell.
+- **Real speed tests, not spec-sheet guesses:** Runs a short live benchmark on your machine to measure memory speed, processing speed, and slowdown under sustained load.
+- **Tiny and self-contained:** Single executable with no installer, no elevated privileges, and no leftover files when run through `scripts/run.ps1` (Windows) or `scripts/run.sh` (Linux).
 - **Practical answers:** Shows how much memory each model needs, how fast it writes replies, how long prompts take to start, and when a model should be split between GPU and RAM. Technical formulas live in [METHODOLOGY.md](METHODOLOGY.md).
 
 ---
@@ -78,41 +78,83 @@ COMPATIBLE OPEN-WEIGHT MODELS (Q4_K_M @ 4096 ctx, 1K prompt)
 
 ---
 
-## Quick Start (Windows `x86_64`)
+## Quick Start
 
-### 1. Ephemeral Zero-Footprint Run (PowerShell)
+### Windows 10/11 (`x86_64`)
 
-Downloads the latest release into a temporary folder, checks that the file has not been modified (`SHA-256`), runs the benchmark, and deletes all temporary files automatically when finished or on `Ctrl+C`:
+1. **Ephemeral Zero-Footprint Run (PowerShell):**
 
-```powershell
-irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 | iex
-```
+   Downloads the latest release into a temporary folder, checks that the file has not been modified (`SHA-256`), runs the benchmark, and deletes all temporary files automatically when finished or on `Ctrl+C`:
 
-Pass CLI flags when using `irm | iex` via `$env:WHICH_MODEL_AI_ARGS`:
+   ```powershell
+   irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 | iex
+   ```
 
-```powershell
-$env:WHICH_MODEL_AI_ARGS = "--quick --explain"
-irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 | iex
-```
+   Pass CLI flags when using `irm | iex` via `$env:WHICH_MODEL_AI_ARGS`:
 
-Prefer to inspect scripts before running? Use the two-step workflow:
+   ```powershell
+   $env:WHICH_MODEL_AI_ARGS = "--quick --explain"
+   irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 | iex
+   ```
 
-```powershell
-irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 -OutFile run.ps1
-Get-Content .\run.ps1
-.\run.ps1 -Args "--quick --explain"
-```
+   Prefer to inspect scripts before running? Use the two-step workflow:
 
-### 2. Direct Binary Download or Build From Source
+   ```powershell
+   irm https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.ps1 -OutFile run.ps1
+   Get-Content .\run.ps1
+   .\run.ps1 -Args "--quick --explain"
+   ```
 
-- **Prebuilt Binary:** Download `which-model-ai-windows-x86_64.exe` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest) (`~3.1 MiB` / `~3.3 MB` decimal single executable, zero external DLLs).
-- **Build From Source (Rust stable on `x86_64-pc-windows-msvc`):**
-  ```powershell
-  git clone https://github.com/cybort18/which-model-AI.git
-  cd which-model-AI
-  cargo build --release --locked
-  .\target\release\which-model-ai.exe --standard
-  ```
+2. **Direct Binary Download or Build From Source:**
+
+   - **Prebuilt Binary:** Download `which-model-ai-windows-x86_64.exe` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest) (`~3.1 MiB` / `~3.3 MB` decimal single executable, zero external DLLs).
+   - **Build From Source (Rust stable on `x86_64-pc-windows-msvc`):**
+     ```powershell
+     git clone https://github.com/cybort18/which-model-AI.git
+     cd which-model-AI
+     cargo build --release --locked
+     .\target\release\which-model-ai.exe --standard
+     ```
+
+### Linux (`x86_64`)
+
+1. **Ephemeral Zero-Footprint Run (POSIX `sh`):**
+
+   Automatically selects `which-model-ai-linux-x86_64` (Vulkan GPU + CPU, glibc `>= 2.35`) on GPU desktops/workstations or `which-model-ai-linux-x86_64-musl` (statically linked CPU-only) on headless VPSes, containers, Alpine/musl hosts, or when `--cpu-only` / `--device cpu` is passed, verifies `SHA256SUMS.txt`, executes, and cleans up on exit or signal:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.sh | sh
+   ```
+
+   Pass CLI flags via `sh -s --` or `WHICH_MODEL_AI_ARGS`:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.sh | sh -s -- --quick --explain
+   ```
+
+   Inspect before running or force a specific variant (`WHICH_MODEL_AI_VARIANT=auto|musl|cpu|vulkan`):
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/cybort18/which-model-AI/main/scripts/run.sh -o run.sh
+   less run.sh
+   sh run.sh --cpu-only -- --quick --explain
+   ```
+
+2. **Direct Binary Download or Build From Source:**
+
+   - **Prebuilt Binaries:** From [GitHub Releases](https://github.com/cybort18/which-model-AI/releases/latest), download `which-model-ai-linux-x86_64` (Vulkan GPU + CPU, requires glibc `>= 2.35` and loads `libvulkan.so.1` via `dlopen` if present, falling back to CPU-only) or `which-model-ai-linux-x86_64-musl` (fully static CPU-only binary with zero runtime shared-library dependencies for any Linux `x86_64` distro, VPS, or container), plus `SHA256SUMS.txt`.
+   - **Build From Source (Rust stable on Linux `x86_64`):**
+     ```sh
+     git clone https://github.com/cybort18/which-model-AI.git
+     cd which-model-AI
+     # GPU (Vulkan) + CPU build:
+     cargo build --release --locked
+     ./target/release/which-model-ai --standard
+
+     # Static CPU-only build (musl):
+     rustup target add x86_64-unknown-linux-musl
+     cargo build --release --locked --no-default-features --target x86_64-unknown-linux-musl
+     ```
 
 ---
 
@@ -133,7 +175,7 @@ Your headline rating (`LPR-X.XB`) is the largest dense model (in billions of par
 - **Memory Capacity:** Your VRAM or available RAM is full before bandwidth or compute runs out. Use a smaller model or lower quantization (`--quant Q3_K_M`).
 - **Memory Bandwidth:** Token generation is limited by how fast weights stream from VRAM or RAM. Faster memory (dual-channel RAM, discrete GDDR6/GDDR6X) scales decode speed almost linearly.
 - **Prefill Compute:** Processing long prompts is limited by compute throughput before generation begins.
-- **Hybrid (`-ngl K`):** On discrete GPUs, models larger than local VRAM can split layers between VRAM and CPU RAM. Passing the reported `-ngl <K>` flag in `llama.cpp` avoids Windows WDDM silently spilling GPU buffers over PCIe into Shared GPU Memory, which causes severe latency cliffs.
+- **Hybrid (`-ngl K`):** On discrete GPUs, models larger than local VRAM can split layers between VRAM and CPU RAM. Passing the reported `-ngl <K>` (or `-ncmoe <K>` for supported sparse MoE models) flag in `llama.cpp` avoids Windows WDDM silently spilling GPU buffers over PCIe into Shared GPU Memory (which causes severe latency cliffs) and prevents out-of-memory errors or host-spill stalls on Linux.
 
 ---
 
@@ -176,27 +218,27 @@ Most users can run `which-model-ai` with no flags at all. Here are the most usef
 
 ## Security & Zero-Footprint Transparency
 
-- **100% Userspace:** Runs without Administrator privileges, UAC prompts, kernel drivers, or registry modifications.
-- **Zero External DLLs:** GPU micro-benchmarks use DirectX 12 with Windows' inbox FXC shader compiler (`d3dcompiler_47.dll`) and strictly keep every GPU submission chunk under 50 ms (40x below Windows WDDM's 2-second TDR reset timeout).
-- **Cryptographic Verification:** `scripts/run.ps1` downloads `SHA256SUMS.txt` alongside the release binary, prints both expected and computed SHA-256 digests, and refuses execution on any mismatch.
-- **Build Provenance Attestations:** Every tagged release binary is attested by GitHub Actions. Verify independently with the GitHub CLI:
-  ```powershell
-  gh attestation verify which-model-ai-windows-x86_64.exe `
-    --repo cybort18/which-model-AI `
+- **100% Userspace:** Runs without Administrator/root privileges, UAC prompts, kernel drivers, or registry/system modifications.
+- **Self-Contained Backends:** On Windows, GPU micro-benchmarks use DirectX 12 with Windows' inbox FXC shader compiler (`d3dcompiler_47.dll`) and keep every GPU submission chunk under 50 ms (40x below Windows WDDM's 2-second TDR reset timeout). On Linux, `which-model-ai-linux-x86_64` uses Vulkan SPIR-V compute by dynamically loading `libvulkan.so.1` when present and falling back cleanly to CPU-only on headless systems, while `which-model-ai-linux-x86_64-musl` is statically linked with zero runtime shared-library dependencies.
+- **Cryptographic Verification:** Both `scripts/run.ps1` and `scripts/run.sh` download `SHA256SUMS.txt` alongside the release binary, print both expected and computed SHA-256 digests, and refuse execution on any mismatch.
+- **Build Provenance Attestations:** Every tagged release binary (`which-model-ai-windows-x86_64.exe`, `which-model-ai-linux-x86_64`, `which-model-ai-linux-x86_64-musl`) is attested by GitHub Actions. Verify independently with the GitHub CLI:
+  ```sh
+  gh attestation verify which-model-ai-linux-x86_64 \
+    --repo cybort18/which-model-AI \
     --signer-workflow cybort18/which-model-AI/.github/workflows/release.yml
   ```
-- **Windows PE Metadata:** Release executables embed standard Windows `VERSIONINFO` metadata via `build.rs` (no UPX packing). Binaries are currently unsigned; see [SECURITY.md](SECURITY.md) for Defender false-positive transparency and vulnerability reporting.
-- **Guaranteed Cleanup:** Temporary staging files are deleted inside a `try/finally` retry block on normal exit, error, or `Ctrl+C`.
+- **Windows PE Metadata:** Windows release executables embed standard `VERSIONINFO` metadata via `build.rs` (no UPX packing). Binaries are currently unsigned; see [SECURITY.md](SECURITY.md) for Defender false-positive transparency and vulnerability reporting.
+- **Guaranteed Cleanup:** Temporary staging files are deleted inside a `try/finally` retry block in `scripts/run.ps1` and a `trap ... EXIT INT TERM` cleanup handler in `scripts/run.sh`.
 - **Open Source:** Licensed under [Apache-2.0](LICENSE).
 
 ---
 
 ## Supported Systems
 
-- **Operating system:** Windows 10 or Windows 11 (64-bit `x86_64`).
-- **Graphics card:** Works with NVIDIA, AMD, and Intel GPUs (dedicated or built-in). If no compatible GPU is found, it still runs using your CPU and RAM.
-- **Extra software:** None required. No Python, no CUDA Toolkit, no Administrator prompt, and no AI model downloads.
-- **Other platforms:** Linux and macOS are not supported yet.
+- **Operating system:** Windows 10 or Windows 11 (`x86_64`), and Linux (`x86_64`: glibc `>= 2.35` for GPU+CPU, or static `musl` CPU-only on any Linux distro, VPS, or container; honors `/proc/meminfo`, cgroup v2/v1 memory and CPU quotas, and `sched_getaffinity`).
+- **Graphics card:** Works with NVIDIA, AMD, and Intel GPUs (via DirectX 12 on Windows, or Vulkan via `libvulkan.so.1` on Linux). Software/virtual rasterizers (WARP, llvmpipe, lavapipe, SwiftShader) are excluded; if no compatible GPU or Vulkan driver is found, it still runs using your CPU and RAM.
+- **Extra software:** None required on Windows or for CPU-only Linux (`which-model-ai-linux-x86_64-musl`). Linux GPU benchmarking uses your existing Mesa/NVIDIA/Intel Vulkan ICD (`libvulkan.so.1`). No Python, no CUDA Toolkit, no elevated privileges, and no AI model downloads.
+- **Other platforms:** macOS is not supported yet.
 
 ---
 
